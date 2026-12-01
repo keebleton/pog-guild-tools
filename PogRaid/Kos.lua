@@ -246,6 +246,15 @@ local function ours(unit)
     return theirs == mine
 end
 
+-- In a battleground (or an arena)? Everyone there is fighting everyone anyway, and the same faces come round
+-- every minute, so nobody is called out (Jake, 0.20.11: "let's hide KoS alerts in battlegrounds"). Who they are
+-- is still noted, so a kill there counts.
+local function battleground()
+    if not IsInInstance then return false end
+    local inside, kind = IsInInstance()
+    return (inside and (kind == "pvp" or kind == "arena")) or false
+end
+
 -- Is this unit (target, mouseover, a nameplate) someone on the list?
 function Kos:Check(unit)
     if not self:Index().any then return end
@@ -264,7 +273,7 @@ function Kos:Check(unit)
     -- who they are, for when they die (the kill event names nobody, only a GUID)
     local guid = UnitGUID and UnitGUID(unit)
     if guid and not secret(guid) then self.guids[guid] = rec.id end
-    if not self:Alerts() then return end
+    if not self:Alerts() or battleground() then return end
     local now = GetTime()
     if self.spotted[rec.id] and now - self.spotted[rec.id] < Kos.SPOT_EVERY then return end
     self.spotted[rec.id] = now

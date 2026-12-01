@@ -9493,6 +9493,33 @@ do
         Kos.guids["Player-1-GNOME"] = nil
         STUB.units.nameplate6 = nil
     end
+    -- in a battleground nobody is called out, but who they are is still noted for a kill (Jake: "let's hide KoS
+    -- alerts in battlegrounds")
+    do
+        local was = STUB.instance
+        Kos.spotted["grom hellscream"] = nil
+        STUB.sounds = {}
+        STUB.units.nameplate6 = { first = "Grom", last = "Hellscream", level = 34, race = "Orc", class = "Warrior", faction = "Horde", guid = "Player-1-BG" }
+        STUB.instance = { "Warsong Gulch", "pvp" }
+        STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
+        check(#STUB.printed == 0 and #STUB.sounds == 0 and not f:IsShown() and Kos.spotted["grom hellscream"] == nil
+            and Kos.guids["Player-1-BG"] == "grom hellscream", "kos: nobody is called out in a battleground (who they are is still noted)")
+        STUB.instance = { "The Deadmines", "party" }
+        STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
+        check(#STUB.printed == 1 and f:IsShown(), "kos: (in a dungeon they still are)")
+        f:Hide()
+        STUB.printed = {}
+        Kos.spotted["grom hellscream"] = nil
+        STUB.instance = was
+        STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate6")
+        check(#STUB.printed == 1 and f:IsShown(), "kos: (and out in the world)")
+        f:Hide()
+        STUB.printed = {}
+        STUB.sounds = {}
+        Kos.spotted["grom hellscream"] = nil
+        Kos.guids["Player-1-BG"] = nil
+        STUB.units.nameplate6 = nil
+    end
     ns.db.settings.kosAlerts = false
     STUB.units.nameplate4.npc = nil
     STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate4")

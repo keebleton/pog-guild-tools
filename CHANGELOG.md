@@ -1,4 +1,8 @@
-# Pog Guild Tools 0.20.10
+# Pog Guild Tools 0.20.11
+
+- **Kill on sight:** no more call-outs inside battlegrounds. Kills there still count for the hunters board.
+
+New in 0.20.10:
 
 - **Profiles:** scrolling the list of members no longer stutters. It was redoing a slow lookup for every member on every notch of the wheel.
 - **Kill on sight:** players on your own side are no longer called out, even if their name is on the list. You can't attack them anyway.
