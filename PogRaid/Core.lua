@@ -1,7 +1,7 @@
 -- PogRaid core: saved data, event dispatch, slash commands, API probe.
 local ADDON, ns = ...
 
-ns.VERSION = "0.20.11"
+ns.VERSION = "0.21.0"
 
 -- Running from the project folder, not a packaged release (the packager and
 -- tools/package.py delete this block). A dev build tells other addons it is
@@ -584,7 +584,7 @@ SlashCmdList.POGRAID = function(msg)
         ns.Editor:Toggle("crafting")
     elseif cmd == "plans" then
         ns.Editor:Toggle("boards")
-    elseif cmd == "home" or cmd == "boards" or cmd == "roster" or cmd == "attendance" or cmd == "loot" or cmd == "games" then
+    elseif cmd == "home" or cmd == "boards" or cmd == "roster" or cmd == "attendance" or cmd == "loot" or cmd == "council" or cmd == "games" then
         ns.Editor:Toggle(cmd)
     elseif cmd == "sync" then
         if (msg or ""):lower():match("ping") then ns.Comm.GuildPing() else ns.Bug:ShowSync() end
@@ -611,6 +611,6 @@ SlashCmdList.POGRAID = function(msg)
         if ns.Kos and ns.Kos.frame then ns.UI.RestorePosition(ns.Kos.frame, "kos", 40) end
         ns.Print("window positions reset")
     else
-        ns.Print("/pog opens the window. Also: home, roster, attendance, loot, crafting, games, gems, wowdle, poggle, siege, angler, duels, plans, chat, kos, map, settings, minimap, probe, art, bug, sync, check, test, reset")
+        ns.Print("/pog opens the window. Also: home, roster, attendance, loot, council, crafting, games, gems, wowdle, poggle, siege, angler, duels, plans, chat, kos, map, settings, minimap, probe, art, bug, sync, check, test, reset")
     end
 end

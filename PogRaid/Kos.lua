@@ -124,15 +124,19 @@ function Kos:Index()
 end
 
 -- The mark for a name, or nil. A first name alone matches a mark with a
--- surname, and a mark of a first name alone matches anyone with it.
-function Kos:Find(name)
+-- surname (unless `strict`: a guess like that is fine for a call-out or for
+-- /pog kos remove, never for kill credit), and a mark of a first name alone
+-- matches anyone with it. A whole name never matches a mark with another
+-- surname (Jake: "got credit for KoS a guy with the same first name but not
+-- an exact match on first last").
+function Kos:Find(name, strict)
     local key = Kos.Key(name)
     if not key then return nil end
     local idx = self:Index()
     local rec = idx.full[key] or idx.full["<" .. key .. ">"]
     if rec then return rec end
     local first = key:match("^(%S+)")
-    if first == key then return idx.first[first] end
+    if first == key then return (not strict and idx.first[first]) or nil end
     return idx.full[first]
 end
 
@@ -262,17 +266,28 @@ function Kos:Check(unit)
     if ours(unit) then return end
     local first, last = UnitName(unit)
     if not first or secret(first) or secret(last) then return end
-    local rec = (last and last ~= "" and self:Find(first .. " " .. last)) or self:Find(first)
+    -- with a surname from the game, only that whole name (or a mark of the first name alone) is them; a
+    -- nameplate that gives no surname is called out on the first name, but that guess earns no kill
+    local whole = last ~= nil and last ~= ""
+    local rec = self:Find(whole and (first .. " " .. last) or first)
+    local sure = rec ~= nil and (whole or self:Find(first, true) == rec)
     -- a mark can be a whole guild: anyone in it is called out
     if not rec and GetGuildInfo then
         local guild = GetGuildInfo(unit)
         local key = guild and not secret(guild) and Kos.Key(guild)
-        if key then rec = self:Index().full[key] or self:Index().full["<" .. key .. ">"] end
+        if key then
+            rec = self:Index().full[key] or self:Index().full["<" .. key .. ">"]
+            sure = rec ~= nil
+        end
+    end
+    -- who they are, for when they die (the kill event names nobody, only a GUID); a closer look that says
+    -- they aren't on the list after all takes back an earlier guess
+    local guid = UnitGUID and UnitGUID(unit)
+    if guid and not secret(guid) then
+        if sure then self.guids[guid] = rec.id
+        elseif not rec or whole then self.guids[guid] = nil end
     end
     if not rec then return end
-    -- who they are, for when they die (the kill event names nobody, only a GUID)
-    local guid = UnitGUID and UnitGUID(unit)
-    if guid and not secret(guid) then self.guids[guid] = rec.id end
     if not self:Alerts() or battleground() then return end
     local now = GetTime()
     if self.spotted[rec.id] and now - self.spotted[rec.id] < Kos.SPOT_EVERY then return end
@@ -352,7 +367,7 @@ function Kos:OnKill(_, victim)
     local id = self.guids[victim]
     if not id and GetPlayerInfoByGUID then
         local ok, _, _, _, _, _, name = pcall(GetPlayerInfoByGUID, victim)
-        local rec = ok and name and not secret(name) and self:Find(name)
+        local rec = ok and name and not secret(name) and self:Find(name, true)
         id = rec and rec.id
     end
     local rec = id and (Sync:Store("kos") or {})[id]

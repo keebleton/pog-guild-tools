@@ -429,7 +429,7 @@ launchers and plain-English steps. Read this whole file before changing anything
   G where a guildie is (GuildMap). Two send lanes: fast
   (plans, whispers, sync asks) and background (sync listings and records) keeping 3 sends in reserve.
 - Sync.lua: shared collections per guild in `PogRaidDB.sync[guild]` (posts, comments, lfg, scores, gems, wowdle, duels,
-  config, profs, recipes, profile, kudos, nights, notice, drops, wish, gear, lfd, lode, siege, kos, koskills). Records have id/rev/by, newest wins, deletes are tombstones. Records hash into 32 buckets;
+  config, profs, recipes, profile, kudos, nights, notice, drops, wish, gear, lfd, lode, siege, kos, koskills, loot). Records have id/rev/by, newest wins, deletes are tombstones. Records hash into 32 buckets;
   a fingerprint "F" (bucket sums + version) goes out 15 s after login, every 10 min, after loading screens and when a
   multi-part message arrives incomplete (at most once a minute). Receivers ask the sender to list differing buckets
   ("L"), only the sender lists ("H"), others send what's missing ("E" pages, compact format; old "P" still read) or
@@ -469,8 +469,8 @@ launchers and plain-English steps. Read this whole file before changing anything
   from his SavedVariables (WTF\Account\*\SavedVariables\PogRaid.lua, `art`) and make them the defaults.
 
 ## Tabs
-Home, Profiles, LFG, Wishlist, Raid, Crafting, Games, Settings. Raid is a tab group (`Editor:RegisterGroup`): Roster, Attendance, Loot
-and Raid Plans sit under a row of sub-tabs; the Raid button opens the last used one (default Attendance). Tabs are
+Home, Profiles, LFG, Wishlist, Raid, Crafting, Games, Settings. Raid is a tab group (`Editor:RegisterGroup`): Roster, Attendance, Loot,
+Council and Raid Plans sit under a row of sub-tabs; the Raid button opens the last used one (default Attendance). Tabs are
 spaced by label width so every gap is equal (`Editor:LayoutTabs`). Games: Wowdle (append-only word lists; list size must not be a multiple of 53; keyboard: letters not tried stand
 out, ruled-out ones dark and faint, `Wowdle.KEY_OPEN/KEY_OUT`), Sapper Sweeper (tiles act on the press, LeftButtonDown:
 fast clicks drifting onto the next tile were lost), Gem Cutter (real 2048 rules), Ranked Duels (Elo 1200, K 32, both players' reports must agree).
@@ -484,6 +484,31 @@ boss and every 15 min, `Att:Checkpoint`), shows as "live" to other officers, and
 is only saved at logout or /reload) carries on with the copy that comes back (`Att:Resumable`). Nights recorded
 before 0.13.1 (no first/last times) keep the old share-of-snapshots credit and aren't shared. Loot ignores
 "You receive item:" lines (quest rewards, vendor buys).
+Loot sharing (0.21.0; Jake, Dec 2026: master loot with a loot council, officers only, "very streamlined for us and
+very accurate"): the log is the `loot` collection (code "z", the last free one-letter code: Innkeeper's board will need
+another way), one record per entry (same id; `player`, `was` = who it first went to, `item` = ID, `q`, `boss`,
+`night`, `tag`), officer writes only (`valid`), kept a year like the nights. `G().loot` stays the working table
+(`Loot:FromRecord` fills it, `Loot:Share` after every local change, `Loot:ShareMissed` 45 s after login). Copies of
+one drop (same first owner and item within `DEDUPE_SECONDS`, deleted ones included) show as one in `Loot:Entries()`:
+the copy with the newest `rev` counts, so an edit or a delete by any officer wins and all computers agree; never
+write "merge" records for this. `Loot:NightOf(e)` maps an entry to the night the attendance list shows (the other
+officer's recording of the same raid is hidden). Pugs outside the guild are still only logged by "Add loot".
+Loot council (0.21.0, `Council.lua`, `ns.Council`, tab key "council", `/pog council`; officers only: others see one
+line saying so). `Council:Rows()`: one row per raider (`Scope()`: the raid while in one, else everyone with a night
+or an item; "Show" button), most due first = the most raids attended since their last main spec item (`since`; all
+their raids if they've never had one), wishlist holders first once an item is picked (shift-click with the page up,
+or into the box). The card on the right is the picked raider: attendance 4 / 8 weeks, main spec items, wishlist and
+what they wear in the item's slot (`wish` and `gear` records; "None shared" / "Not shared" for a raider without the
+addon: raiders must NOT need the addon for loot to run smoothly, Jake; he also said not to worry about faked gear),
+recent loot with dates and tags, and "Give as main spec" / Other. `Council:Award` -> `Loot:Award(player, link, tag)`:
+tags the entry if the master looter already handed the item over (within `AWARD_WINDOW`, 10 min), else writes it
+now with `aw` set, and `Loot:Record` takes the loot line that follows as that entry, once (`matched`, local). Human
+changes stamp `ed` on the entry (tag, new owner, delete, award) and `ed` decides which copy of a drop shows before
+`rev` does, so another officer's untouched copy written a second later can't undo a decision. No "can this class use
+it" filter yet (Forever's class rules differ from vanilla, e.g. Alliance shamans: check before adding one), and the
+page does not hand the item out in game (not known whether Forever lets an addon master-loot).
+Still to build, agreed with Jake: a separate helper program on his PC (not part of the addon) that mirrors loot and
+attendance from SavedVariables into a private officers' Google Sheet.
 Crafting: professions + recipe IDs shared per player; recipes read only from your own open profession window.
 Poisons and Lockpicking (rogue skills in the skill list) are never read, shared or shown. First Aid, Fishing,
 Herbalism, Mining and Skinning are shared but not listed in the directory (`Crafting.HIDDEN`). The results card's art

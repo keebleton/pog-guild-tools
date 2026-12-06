@@ -5,13 +5,17 @@
 -- not confirmed yet; the same item for the same player within two minutes
 -- is one entry. It records while an attendance night is recording.
 --
+-- Since 0.21.0 officers share the log (`loot` records, see "Sharing between
+-- officers" below): every officer in the raid records, and the copies of one
+-- drop show as one entry on everyone's screen.
+--
 -- Layout (same grid as the other tabs):
 --   [search players/items]  [All nights v]                 [Options]
 --   [status line         ]  [N items, M players ..................]
 --   [All players         ]  [Date  Player  Item          Boss  Tag]
 --   [players ...         ]  [ ...                                 ]
 --   [Add loot            ]  [                     [CSV][Discord]  ]
-local _, ns = ...
+local ADDON, ns = ...
 local UI = ns.UI
 
 local Loot = {}
@@ -30,6 +34,8 @@ local LIST_H = BOTTOM_Y - GAP - LIST_Y
 local ROW_H = 22
 
 Loot.DEDUPE_SECONDS = 120
+Loot.NIGHT_SLACK = 1800  -- loot this long before or after a night still belongs to it
+Loot.AWARD_WINDOW = 600  -- an item given out by the council: its loot line may come this much later (or earlier)
 Loot.BOSS_WINDOW = 600   -- loot this soon after a kill is credited to that boss
 
 Loot.TAGS = {
@@ -84,10 +90,53 @@ end
 ------------------------------------------------------------------------
 -- Recording
 ------------------------------------------------------------------------
+-- Of two copies of one drop, the one an officer changed last is the one that counts (`ed`: a tag, a new
+-- owner, a delete, an award by the council), so a decision wins over the copies nobody touched, even one
+-- written down a moment after it; the same on every computer.
+local function newer(a, b)
+    local ea, eb = a.ed or 0, b.ed or 0
+    if ea ~= eb then return ea > eb end
+    local ra, rb = a.rev or 0, b.rev or 0
+    if ra ~= rb then return ra > rb end
+    return tostring(a.id) < tostring(b.id)
+end
+
+-- Who the drop first went to: a copy given to someone else since still belongs with the others.
+local function first(e) return e.was or e.player or "?" end
+
+-- The log, newest first. Two officers who both saw a drop each wrote it down: the same item for the same
+-- player within DEDUPE_SECONDS is one drop, shown once. Deleted copies take part, so deleting one copy
+-- deletes the drop and doesn't bring another officer's copy up in its place.
 function Loot:Entries()
-    local out = {}
+    local byKey = {}
     for _, e in pairs(G().loot) do
-        if not e.deleted then out[#out + 1] = e end
+        local k = first(e) .. "\0" .. tostring(e.itemID)
+        local list = byKey[k]
+        if not list then
+            list = {}
+            byKey[k] = list
+        end
+        list[#list + 1] = e
+    end
+    local out = {}
+    for _, list in pairs(byKey) do
+        if #list > 1 then
+            table.sort(list, function(a, b)
+                if (a.t or 0) ~= (b.t or 0) then return (a.t or 0) < (b.t or 0) end
+                return tostring(a.id) < tostring(b.id)
+            end)
+        end
+        local i = 1
+        while i <= #list do
+            local best, from = list[i], list[i].t or 0
+            local j = i + 1
+            while j <= #list and (list[j].t or 0) - from <= Loot.DEDUPE_SECONDS do
+                if newer(list[j], best) then best = list[j] end
+                j = j + 1
+            end
+            if not best.deleted then out[#out + 1] = best end
+            i = j
+        end
     end
     table.sort(out, function(a, b)
         if a.t ~= b.t then return a.t > b.t end
@@ -129,11 +178,20 @@ function Loot:Record(player, link, source, boss)
     local key = ns.Attendance:Key(player)
     if not Loot.FromGuild(key) then return nil end
     local now = ns.Now()
+    -- already written down: by us from another source, or by another officer whose copy has reached us. One
+    -- an officer deleted or gave to someone else counts too, or the next report of the same drop would put
+    -- it back.
+    -- An item the council gave out is in the log from the moment of the decision: the game's loot line for
+    -- it, whenever the master looter hands it over, is that entry (once), not a second item.
     for _, e in pairs(G().loot) do
-        if not e.deleted and e.player == key and e.itemID == itemID and math.abs(now - e.t) <= Loot.DEDUPE_SECONDS then
-            if boss and not e.boss then
+        local age = now - (e.t or 0)
+        local awarded = e.aw and not e.matched and age >= 0 and age <= Loot.AWARD_WINDOW
+        if first(e) == key and e.itemID == itemID and (math.abs(age) <= Loot.DEDUPE_SECONDS or awarded) then
+            if e.aw then e.matched = true end
+            if not e.deleted and boss and not e.boss then
                 e.boss = boss
                 ns.Touch(e)
+                self:Share(e)
                 self:Changed()
             end
             return nil
@@ -143,11 +201,12 @@ function Loot:Record(player, link, source, boss)
         boss = boss or recentBoss(s), sessionId = s.id, tag = "ms", source = source }
     ns.Touch(e)
     G().loot[e.id] = e
+    self:Share(e)
     self:Changed()
     return e
 end
 
-function Loot:AddManual(player, link)
+function Loot:AddManual(player, link, tag)
     local itemID = Loot.ItemID(link)
     if not itemID then
         ns.Print("loot: shift-click the item into the box so it is a real item link")
@@ -155,30 +214,165 @@ function Loot:AddManual(player, link)
     end
     local s = ns.Attendance:Active() or ns.Attendance:Viewing() or ns.Attendance:Sessions()[1]
     local e = { id = ns.NewId(), t = ns.Now(), player = ns.Attendance:Key(player), itemID = itemID, link = link,
-        quality = Loot.Quality(link), sessionId = s and s.id, tag = "ms", source = "manual" }
+        quality = Loot.Quality(link), sessionId = s and s.id, tag = TAG[tag] and tag or "ms", source = "manual" }
     ns.Touch(e)
     G().loot[e.id] = e
+    self:Share(e)
     self:Changed()
     return e
 end
 
+-- An officer's own change to an entry: it counts over any untouched copy of the drop.
+local function edited(e)
+    e.ed = math.max(ns.Now(), (e.ed or 0) + 1)
+    ns.Touch(e)
+end
+
 function Loot:SetTag(e, tag)
     e.tag = tag
-    ns.Touch(e)
+    edited(e)
+    self:Share(e)
     self:Changed()
 end
 
-function Loot:Reassign(e, player)
-    e.player = ns.Attendance:Key(player)
+-- The council gives `link` to `player` as `tag`. If the master looter already handed it over, that entry
+-- gets the tag; else it's written down now, and the loot line to come is taken as this entry (Loot:Record).
+function Loot:Award(player, link, tag)
+    local itemID = Loot.ItemID(link)
+    if not itemID or not player or not TAG[tag] then return nil end
+    local key = ns.Attendance:Key(player)
+    local now = ns.Now()
+    for _, e in ipairs(self:Entries()) do
+        if e.player == key and e.itemID == itemID and math.abs(now - e.t) <= Loot.AWARD_WINDOW then
+            if e.tag ~= tag then self:SetTag(e, tag) end
+            return e
+        end
+    end
+    local s = ns.Attendance:Active()
+    local e = { id = ns.NewId(), t = now, player = key, itemID = itemID, link = link, quality = Loot.Quality(link),
+        boss = recentBoss(s), sessionId = s and s.id, tag = tag, source = "council", aw = true, ed = now }
     ns.Touch(e)
+    G().loot[e.id] = e
+    self:Share(e)
+    self:Changed()
+    return e
+end
+
+function Loot:Reassign(e, player)
+    local to = ns.Attendance:Key(player)
+    if to == e.player then return end
+    -- who it first went to stays on the entry: another officer's copy of the drop still names them
+    e.was = e.was or e.player
+    e.player = to
+    edited(e)
+    self:Share(e)
     self:Changed()
 end
 
 function Loot:Delete(e)
     e.deleted = true
-    ns.Touch(e)
+    edited(e)
+    self:Share(e)
     self:Changed()
 end
+
+------------------------------------------------------------------------
+-- Sharing between officers (`loot` records, 0.21.0). Jake: "i want the
+-- officer workflow to be very streamlined for us and very accurate".
+-- One record per entry, same id. Only an officer's writes are taken, like
+-- the nights, so nobody else's addon can add to the log or change it. The
+-- item travels as its ID; the link is made again on arrival.
+------------------------------------------------------------------------
+-- set once the whole addon has loaded, so the order files load in doesn't matter
+local Sync
+
+function Loot:ToRecord(e)
+    return { id = e.id, author = e.rec or Sync:Me(), t = e.t, deleted = e.deleted or nil, player = e.player, was = e.was,
+        item = e.itemID, q = e.quality, boss = e.boss, night = e.sessionId, tag = e.tag, ed = e.ed, aw = e.aw or nil }
+end
+
+-- Officers only: others' addons wouldn't take it. A log kept by a raid leader who isn't one stays on their
+-- computer.
+function Loot:Share(e)
+    if not Sync or not Sync:GuildName() or not Sync:AmOfficer() then return end
+    local rec = Sync:Write("loot", self:ToRecord(e))
+    if not rec then return end
+    -- the revision everyone else sees, so we all pick the same copy of a drop
+    e.rev, e.rec, e.shared = rec.rev, rec.author, true
+    return rec
+end
+
+function Loot.LinkFor(id)
+    local link = ns.Gear and ns.Gear.Link and ns.Wishlist and ns.Wishlist.MakeLink and ns.Gear.Link(id)
+    return link or ("|Hitem:%d|h[Item %d]|h"):format(id, id)
+end
+
+-- Another officer's entry, or their change to one of ours.
+function Loot:FromRecord(rec)
+    local cur = G().loot[rec.id]
+    if cur and rec.by == Sync:Me() then return end -- our own change: we already have it
+    local e = cur or { id = rec.id, source = "shared" }
+    e.t, e.player, e.was, e.itemID = rec.t, rec.player or e.player, rec.was, rec.item or e.itemID
+    e.quality, e.boss, e.sessionId, e.tag = rec.q, rec.boss, rec.night, rec.tag
+    e.deleted = rec.deleted or nil
+    e.ed, e.aw = rec.ed, rec.aw or nil
+    e.rec, e.rev, e.by, e.shared = rec.author, rec.rev, rec.by, true
+    if e.itemID and (not e.link or Loot.ItemID(e.link) ~= e.itemID) then e.link = Loot.LinkFor(e.itemID) end
+    G().loot[e.id] = e
+    self:Changed()
+end
+
+-- What we logged and never shared (made an officer since, or logged before the guild was known) goes out
+-- once, a little after login.
+function Loot:ShareMissed()
+    if not Sync or not Sync:GuildName() or not Sync:AmOfficer() then return 0 end
+    local n = 0
+    for _, e in pairs(G().loot) do
+        if not e.shared and not e.deleted and e.t and e.itemID and e.player then
+            if self:Share(e) then n = n + 1 end
+        end
+    end
+    return n
+end
+
+local function sane(rec, fields)
+    for f, max in pairs(fields) do
+        local v = rec[f]
+        if v ~= nil and (type(v) ~= "string" or #v > max) then return false end
+    end
+    return true
+end
+
+local function registerSync()
+    Sync = ns.Sync
+    Sync:Register({
+        name = "loot", code = "z", order = 4,
+        fields = { "player", "was", "item", "q", "boss", "night", "tag", "ed", "aw" },
+        numeric = { item = true, q = true, ed = true },
+        bool = { aw = true },
+        perRecord = true,
+        valid = function(rec)
+            if not Sync:IsOfficer(rec.by) then return false end
+            if #rec.id > 80 or not sane(rec, { player = 60, was = 60, boss = 80, night = 80, tag = 8 }) then return false end
+            if rec.q ~= nil and (type(rec.q) ~= "number" or rec.q < 0 or rec.q > 9) then return false end
+            if rec.deleted then return true end
+            return rec.player ~= nil and rec.player ~= "" and type(rec.item) == "number" and rec.item > 0
+                and rec.item < 1e7 and rec.item == math.floor(rec.item) and (rec.tag == nil or TAG[rec.tag] ~= nil)
+        end,
+        prune = function(store)
+            local cutoff = ns.Now() - ns.Attendance.KEEP
+            for id, rec in pairs(store) do
+                if rec.t < cutoff then store[id] = nil end
+            end
+        end,
+        expired = function(rec, now) return rec.t < (now or ns.Now()) - ns.Attendance.KEEP end,
+        onChange = function(rec) Loot:FromRecord(rec) end,
+    })
+end
+
+ns.On("ADDON_LOADED", function(name)
+    if name == ADDON and not Sync then registerSync() end
+end)
 
 -- Chat loot messages, matched with the client's own localized formats.
 local function toPattern(fmt)
@@ -229,10 +423,31 @@ end
 function Loot:Changed()
     self.counts = nil
     if self.page and self.page:IsVisible() then self:Refresh() end
+    -- (a file added in 0.21.0: not there for someone who updated and only reloaded)
+    local C = ns.Council
+    if C and C.page and C.page:IsVisible() then C:Refresh() end
 end
 
 -- Per player: main spec items and all items over the last 8 nights, and
 -- their most recent item.
+-- The night an entry belongs to, as the attendance list shows it. Two officers recording one raid make two
+-- nights of which one shows, and loot the other officer logged carries the id of the one that doesn't.
+function Loot:NightOf(e)
+    local sessions = ns.Attendance:Sessions()
+    local shown = self.shown
+    if not shown or shown.list ~= sessions then
+        shown = { list = sessions, ids = {} }
+        for _, s in ipairs(sessions) do shown.ids[s.id] = true end
+        self.shown = shown
+    end
+    if e.sessionId and shown.ids[e.sessionId] then return e.sessionId end
+    for _, s in ipairs(sessions) do
+        local stop = s.stop or s.lastSnap or s.start
+        if e.t >= s.start - Loot.NIGHT_SLACK and e.t <= stop + Loot.NIGHT_SLACK then return s.id end
+    end
+    return e.sessionId
+end
+
 function Loot:Counts()
     if self.counts then return self.counts end
     local recent = {}
@@ -247,7 +462,8 @@ function Loot:Counts()
             c = { ms = 0, total = 0, last = e }
             counts[e.player] = c
         end
-        if e.sessionId and recent[e.sessionId] then
+        local night = self:NightOf(e)
+        if night and recent[night] then
             c.total = c.total + 1
             if e.tag == "ms" then c.ms = c.ms + 1 end
         end
@@ -260,7 +476,7 @@ function Loot:Filtered()
     local out = {}
     local q = self.search and self.search ~= "" and self.search:lower()
     for _, e in ipairs(self:Entries()) do
-        local ok = (not self.night or e.sessionId == self.night) and (not self.player or e.player == self.player)
+        local ok = (not self.night or self:NightOf(e) == self.night) and (not self.player or e.player == self.player)
         if ok and q then
             ok = display(e.player):lower():find(q, 1, true) or (Loot.ItemName(e.link) or ""):lower():find(q, 1, true)
         end
@@ -279,7 +495,7 @@ function Loot:CSV()
     for _, e in ipairs(self:Filtered()) do
         local item = (Loot.ItemName(e.link) or ""):gsub(",", "")
         lines[#lines + 1] = ("%s,%s,%s,%d,%s,%s,%s"):format(date("%Y-%m-%d", e.t), display(e.player), item, e.itemID,
-            (e.boss or ""):gsub(",", ""), TAG[e.tag] and TAG[e.tag].short or "", (nightName(e.sessionId):gsub(",", "")))
+            (e.boss or ""):gsub(",", ""), TAG[e.tag] and TAG[e.tag].short or "", (nightName(self:NightOf(e)):gsub(",", "")))
     end
     return table.concat(lines, "\n")
 end
@@ -585,6 +801,8 @@ function Loot:RefreshTable()
             row.cells.date:SetTextColor(0.6, 0.6, 0.65)
             row.cells.player:SetText(display(e.player))
             row.cells.player:SetTextColor(classColor(e.player))
+            -- an item this computer had never seen when the entry arrived: its name has come in since
+            if e.link and e.link:find("[Loading...]", 1, true) then e.link = Loot.LinkFor(e.itemID) end
             row.cells.item:SetText(e.link)
             row.cells.boss:SetText(e.boss or "")
             row.cells.boss:SetTextColor(0.7, 0.7, 0.75)
@@ -620,6 +838,7 @@ function Loot:Prune()
 end
 ns.On("PLAYER_LOGIN", function()
     C_Timer.After(30, function() if ns.db then Loot:Prune() end end)
+    C_Timer.After(45, function() if ns.db and ns.db.guild then Loot:ShareMissed() end end)
 end)
 
 ns.On("CHAT_MSG_LOOT", function(msg) Loot:OnChat(msg) end)

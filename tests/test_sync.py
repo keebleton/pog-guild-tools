@@ -641,6 +641,42 @@ check(not mira.run("local ns = ...; return ns.Kos:Remove(ns.Kos:Find('Grom'))", 
 anna.run("local ns = ...; ns.Kos:Slash('remove Grom')", anna.ns)
 pump(clients, 3)
 check(all(c.run("local ns = ...; return ns.Kos:Find('Grom') == nil", c.ns) for c in everyone), "kos: taken off for everyone by whoever marked them")
+
+# 0.21.0 officers share the loot log: an officer's entry reaches the other officers, their changes come back,
+# and a member's addon can't add to it
+LOOT = """local ns = ...
+    local out = {}
+    for _, e in ipairs(ns.Loot:Entries()) do out[#out + 1] = e.player .. ':' .. e.itemID .. ':' .. tostring(e.tag) end
+    table.sort(out)
+    return table.concat(out, ' ')"""
+check(jake.run("local ns = ...; return ns.Sync:AmOfficer()", jake.ns) and anna.run("local ns = ...; return ns.Sync:AmOfficer()", anna.ns)
+      and not mira.run("local ns = ...; return ns.Sync:AmOfficer()", mira.ns), "loot: (Jake and Anna are officers, Mira isn't)")
+before = jake.run(LOOT, jake.ns)
+jake.run("local ns = ...; ns.Loot:AddManual('Mira', STUB.Link(24001, 'Council Helm'))", jake.ns)
+pump(clients, 3)
+check(anna.run(LOOT, anna.ns) == jake.run(LOOT, jake.ns) and "Mira-Realm:24001:ms" in anna.run(LOOT, anna.ns),
+      "loot: an officer's entry reaches the other officers")
+anna.run("""local ns = ...
+    for _, e in ipairs(ns.Loot:Entries()) do if e.itemID == 24001 then ns.Loot:SetTag(e, 'os') end end""", anna.ns)
+pump(clients, 3)
+check("Mira-Realm:24001:os" in jake.run(LOOT, jake.ns), "loot: another officer's tag comes back to whoever logged it")
+mira.run("local ns = ...; ns.Loot:AddManual('Mira', STUB.Link(24002, 'Sneaky Sword'))", mira.ns)
+mira.run("""local ns = ...
+    local def = ns.Sync.collections.loot
+    local rec = { id = 'forged-1', author = 'Mira-Realm', by = 'Mira-Realm', t = ns.Now(), rev = ns.Now(), player = 'Mira-Realm', item = 24003, tag = 'ms' }
+    ns.Sync:Store('loot')[rec.id] = rec
+    ns.Sync.index = nil
+    ns.Sync:Broadcast({ { def = def, rec = rec } })
+    ns.Sync:SendSummary()""", mira.ns)
+pump(clients, 5)
+check("24002" not in jake.run(LOOT, jake.ns) and "24003" not in jake.run(LOOT, jake.ns)
+      and "24002" not in anna.run(LOOT, anna.ns) and "24003" not in anna.run(LOOT, anna.ns),
+      "loot: a member's addon can't add to the officers' log, even by sending a forged entry")
+anna.run("""local ns = ...
+    for _, e in ipairs(ns.Loot:Entries()) do if e.itemID == 24001 then ns.Loot:Delete(e) end end""", anna.ns)
+pump(clients, 3)
+check(jake.run(LOOT, jake.ns) == before and anna.run(LOOT, anna.ns) == before, "loot: an officer's delete takes it off for the others")
+mira.run("local ns = ...; ns.Sync:Store('loot')['forged-1'] = nil; ns.Sync.index = nil", mira.ns)
 anna.run("""local ns = ...
     STUB.currentMap, STUB.pos = 1453, { x = 0.5, y = 0.25 }
     ns.GuildMap.sentAt = nil

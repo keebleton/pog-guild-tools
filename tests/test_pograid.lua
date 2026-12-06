@@ -593,7 +593,7 @@ do
     for _, t in ipairs(Editor.tabs) do if t.key == "boards" then boardsTab = t end end
     local order = {}
     for i, t in ipairs(Editor.tabs) do order[i] = t.key end
-    check(table.concat(order, ",") == "home,profiles,lfg,wishlist,roster,attendance,loot,crafting,games,boards,settings",
+    check(table.concat(order, ",") == "home,profiles,lfg,wishlist,roster,attendance,loot,council,crafting,games,boards,settings",
         "tabs: Home, Profiles ... Crafting, Games, Raid Plans, then Settings")
     do
         -- every gap between tab labels (and before the X) is the same: text
@@ -624,14 +624,14 @@ do
     check(table.concat(labels, ",") == "Home,Profiles,LFG,Wishlist,Raid,Crafting,Games,Settings",
         "tabs: Home, Profiles, LFG, Wishlist, Raid, Crafting, Games, Settings")
     local rt = Editor.tabButtons.roster
-    check(rt == Editor.tabButtons.attendance and rt == Editor.tabButtons.loot and rt == Editor.tabButtons.boards,
-        "tabs: Roster, Attendance, Loot and Raid Plans share the Raid tab")
+    check(rt == Editor.tabButtons.attendance and rt == Editor.tabButtons.loot and rt == Editor.tabButtons.boards
+        and rt == Editor.tabButtons.council, "tabs: Roster, Attendance, Loot, Council and Raid Plans share the Raid tab")
     check(rt.bg == nil and rt.edges == nil, "tabs: plain text, no button box")
     check(rt.underline:IsShown() and not Editor.tabButtons.crafting.underline:IsShown(), "tabs: selected tab underlined")
     local sub = Editor.groups.raid.sub
     local subText = {}
     for i, t in ipairs(sub.tabs) do subText[i] = t.label:GetText() end
-    check(sub:IsShown() and table.concat(subText, "|") == "Roster|Attendance|Loot|Raid Plans" and sub.tabs[1].selected
+    check(sub:IsShown() and table.concat(subText, "|") == "Roster|Attendance|Loot|Council|Raid Plans" and sub.tabs[1].selected
         and not sub.tabs[2].selected, "tabs: raid pages have a row of sub-tabs, the open one marked")
     local wl, wt = STUB.rect(Editor.frame)
     local sl, stop, _, sh = STUB.rect(sub)
@@ -9459,6 +9459,25 @@ do
     STUB.units.nameplate3 = { first = "Rend", level = -1 }
     STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
     check(printedContains("Kill on sight:|r Rend Blackhand (Level ??: still at it)"), "kos: a nameplate with only a first name is enough")
+    -- the same first name with another surname is somebody else (Jake: "got credit for KoS a guy with the same
+    -- first name but not an exact match on first last")
+    f:Hide()
+    STUB.printed, STUB.sounds = {}, {}
+    Kos.spotted = {}
+    STUB.units.nameplate7 = { first = "Grom", last = "Other", level = 20, guid = "Player-1-GROMOTHER" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
+    check(#STUB.printed == 0 and #STUB.sounds == 0 and not f:IsShown() and Kos.guids["Player-1-GROMOTHER"] == nil,
+        "kos: the same first name with another surname is nobody on the list")
+    STUB.units.nameplate7 = { first = "Zug", last = "Other", level = 20, guid = "Player-1-ZUGOTHER" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
+    check(printedContains("Kill on sight:|r Zug") and Kos.guids["Player-1-ZUGOTHER"] == "zug", "kos: (a mark of a first name alone still fits any surname)")
+    STUB.units.nameplate7 = { first = "Zug", level = 20, guid = "Player-1-ZUGBARE" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate7")
+    check(Kos.guids["Player-1-ZUGBARE"] == "zug", "kos: (and a first name alone is all of it)")
+    f:Hide()
+    STUB.printed = {}
+    Kos.spotted = {}
+    STUB.units.nameplate7 = nil
     f:Hide()
     STUB.printed = {}
     STUB.units.nameplate4 = { first = "Zug", last = "Zugson", npc = true }
@@ -9839,6 +9858,34 @@ do
     STUB.Fire("PARTY_KILL", myGuid, "Player-1-NOBODY")
     STUB.Fire("PARTY_KILL", myGuid, "Creature-0-1-2-3")
     check(Kos:Kills() == 3 and kills[me].last == "Old One", "kills: a kill is matched by name when we hadn't seen them, and nobody else counts")
+    -- the same first name isn't the same player: no kill for another surname, nor for a first name alone
+    STUB.guids["Player-1-RENDOTHER"] = "Rend Other"
+    STUB.guids["Player-1-RENDBARE"] = "Rend"
+    Kos.killed = {}
+    STUB.Fire("PARTY_KILL", myGuid, "Player-1-RENDOTHER")
+    STUB.Fire("PARTY_KILL", myGuid, "Player-1-RENDBARE")
+    check(Kos:Kills() == 3, "kills: someone with the same first name and another surname doesn't count")
+    STUB.units.target = { first = "Rend", last = "Other", guid = "Player-1-RENDOTHER" }
+    STUB.Fire("PLAYER_TARGET_CHANGED")
+    STUB.Fire("PARTY_KILL", myGuid, "Player-1-RENDOTHER")
+    check(Kos:Kills() == 3 and Kos.guids["Player-1-RENDOTHER"] == nil, "kills: (nor after we target them)")
+    -- a nameplate that gives only a first name is a guess: called out, but no kill until the whole name fits
+    STUB.units.nameplate8 = { first = "Rend", guid = "Player-1-RENDPLATE" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate8")
+    STUB.Fire("PARTY_KILL", myGuid, "Player-1-RENDPLATE")
+    check(Kos:Kills() == 3 and Kos.guids["Player-1-RENDPLATE"] == nil, "kills: a first name alone on a nameplate earns no kill")
+    STUB.units.nameplate8 = { first = "Rend", last = "Blackhand", guid = "Player-1-RENDPLATE" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate8")
+    check(Kos.guids["Player-1-RENDPLATE"] == "rend blackhand", "kills: (their whole name does)")
+    STUB.units.nameplate8 = { first = "Rend", guid = "Player-1-RENDPLATE" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate8")
+    check(Kos.guids["Player-1-RENDPLATE"] == "rend blackhand", "kills: (and a later look without the surname doesn't take that back)")
+    STUB.units.nameplate8 = { first = "Rend", last = "Other", guid = "Player-1-RENDPLATE" }
+    STUB.Fire("NAME_PLATE_UNIT_ADDED", "nameplate8")
+    check(Kos.guids["Player-1-RENDPLATE"] == nil, "kills: (a closer look that shows another surname takes it back)")
+    STUB.units.nameplate8, STUB.units.target = nil, nil
+    Kos.guids["Player-1-RENDPLATE"] = nil
+    Kos.killed = {}
     -- our own marks don't count, nor ones taken off the list
     STUB.guids["Player-1-GROM"] = "Grom Hellscream"
     STUB.Fire("PARTY_KILL", myGuid, "Player-1-GROM")
@@ -11811,5 +11858,399 @@ do
     Games:SetMode("wowdle")
     ns.Editor:ShowTab("home")
 end
+
+-- 0.21.0: officers share the loot log (Jake: "i want the officer workflow to be very streamlined for us and
+-- very accurate from a raid attendance, loot collected perspective") -----------------------------------------
+;(function()
+    local Loot, Att, Sync = ns.Loot, ns.Attendance, ns.Sync
+    local G = ns.db.guild
+    local def = Sync.collections.loot
+    local store = Sync:Store("loot")
+    local keepLoot, keepStore, keepSessions, keepActive = G.loot, {}, G.sessions, G.activeSession
+    for id, rec in pairs(store) do keepStore[id] = rec end
+    for id in pairs(store) do store[id] = nil end
+    G.loot, G.sessions, G.activeSession = {}, {}, nil
+    Att.sessionsCache, Loot.counts, Sync.index = nil, nil, nil
+    local me, mate = Sync:Me(), "Otto Officer"
+    local realOfficer, realAm = Sync.IsOfficer, Sync.AmOfficer
+    Sync.IsOfficer = function(_, who) return who == mate or who == me end
+    Sync.AmOfficer = function() return true end
+    G.players["Lootie One"] = { inGuild = true, class = "MAGE" }
+    G.players["Lootie Two"] = { inGuild = true, class = "ROGUE" }
+    local now = ns.Now()
+    local helm, cloak = STUB.Link(16900, "Stormrage Cover"), STUB.Link(17102, "Cloak of the Shrouded Mists")
+    local function count()
+        local n = 0
+        for _ in pairs(G.loot) do n = n + 1 end
+        return n
+    end
+    local function from(fields)
+        local rec = { by = mate, author = mate, rev = fields.t }
+        for k, v in pairs(fields) do rec[k] = v end
+        -- as it travels: written out and read back
+        local d, back = Sync:DecodeRecord(Sync:EncodeRecord(def, rec))
+        return d == def and Sync:Apply(def, back)
+    end
+
+    check(def and def.code == "z" and Sync.byCode.z == def, "loot share: the log is a shared list of its own")
+
+    -- another officer's entry arrives
+    check(from({ id = "Otto-1", t = now - 500, player = "Lootie One", item = 16900, q = 4, boss = "Ragnaros", night = "N1", tag = "ms" }),
+        "loot share: an officer's entry is taken")
+    local e = Loot:Entries()[1]
+    check(#Loot:Entries() == 1 and e.id == "Otto-1" and e.player == "Lootie One" and e.itemID == 16900 and e.boss == "Ragnaros"
+        and e.tag == "ms" and e.quality == 4 and e.sessionId == "N1" and e.t == now - 500 and e.rec == mate
+        and Loot.ItemID(e.link) == 16900, "loot share: with who, what, which boss, the night and the tag; the link made from the item's number")
+
+    -- what other addons refuse
+    Sync.IsOfficer = function() return false end
+    check(not from({ id = "Otto-2", t = now, player = "Lootie One", item = 16901 }) and G.loot["Otto-2"] == nil,
+        "loot share: only an officer adds to the log")
+    check(not from({ id = "Otto-1", t = now - 500, rev = now, player = "Lootie Two", item = 16900 }) and G.loot["Otto-1"].player == "Lootie One",
+        "loot share: (or changes it)")
+    check(not from({ id = "Otto-1", t = now - 500, rev = now, deleted = true }) and #Loot:Entries() == 1, "loot share: (or deletes from it)")
+    Sync.IsOfficer = function(_, who) return who == mate or who == me end
+    check(not from({ id = "Otto-3", t = now, player = "Lootie One", item = 0 })
+        and not from({ id = "Otto-3", t = now, player = "Lootie One", item = 16900.5 })
+        and not from({ id = "Otto-3", t = now, item = 16900 })
+        and not from({ id = "Otto-3", t = now, player = "Lootie One", item = 16900, tag = "mine" })
+        and not from({ id = "Otto-3", t = now, player = ("x"):rep(61), item = 16900 })
+        and not from({ id = ("i"):rep(81), t = now, player = "Lootie One", item = 16900 })
+        and G.loot["Otto-3"] == nil, "loot share: an entry needs a player, a real item and a tag we know")
+
+    -- what we log goes out
+    local mine = Loot:AddManual("Lootie Two", cloak)
+    local rec = store[mine.id]
+    check(rec and rec.player == "Lootie Two" and rec.item == 17102 and rec.author == me and rec.by == me and rec.t == mine.t
+        and mine.rev == rec.rev and mine.shared, "loot share: an entry of ours is shared as it's made")
+    Loot:SetTag(mine, "os")
+    check(store[mine.id].tag == "os" and store[mine.id].rev > rec.rev - 1 and store[mine.id] ~= nil, "loot share: a new tag is shared")
+    local n = count()
+    Loot:FromRecord(store[mine.id])
+    check(count() == n and G.loot[mine.id] == mine, "loot share: (our own change coming back changes nothing)")
+
+    -- two officers saw the same drop: one entry, on both
+    check(from({ id = "Otto-4", t = mine.t - 40, player = "Lootie Two", item = 17102, tag = "ms" }), "loot share: (the other officer's copy of our drop)")
+    check(count() == 3 and #Loot:Entries() == 2, "loot share: the same drop logged by two officers shows once")
+    local shown
+    for _, x in ipairs(Loot:Entries()) do if x.itemID == 17102 then shown = x end end
+    check(shown == mine and shown.tag == "os", "loot share: the copy changed last is the one that counts")
+    check(from({ id = "Otto-4", t = mine.t - 40, rev = mine.rev + 50, ed = mine.ed + 50, player = "Lootie Two", item = 17102, tag = "de" }), "loot share: (they tag theirs later)")
+    check(G.loot["Otto-4"].ed == mine.ed + 50 and store[mine.id].ed == mine.ed, "loot share: (when an officer changed an entry travels with it)")
+    for _, x in ipairs(Loot:Entries()) do if x.itemID == 17102 then shown = x end end
+    check(#Loot:Entries() == 2 and shown.id == "Otto-4" and shown.tag == "de", "loot share: (theirs, once they change it after us)")
+    -- deleting the drop doesn't bring the other copy back up
+    STUB.Advance(100)
+    Loot:Delete(shown)
+    check(#Loot:Entries() == 1 and store["Otto-4"].deleted and store["Otto-4"].by == me and not G.loot[mine.id].deleted,
+        "loot share: deleting a drop deletes it, whoever's copy is left")
+    check(Loot:Entries()[1].id == "Otto-1", "loot share: (the other drops stay)")
+
+    -- given to someone else: a copy that names the first owner still belongs with it
+    local t2 = ns.Now()
+    local ours = Loot:AddManual("Lootie One", STUB.Link(16901, "Stormrage Legguards"))
+    Loot:Reassign(ours, "Lootie Two")
+    check(ours.player == "Lootie Two" and ours.was == "Lootie One" and store[ours.id].was == "Lootie One" and store[ours.id].player == "Lootie Two",
+        "loot share: giving an item to someone else is shared, with who it first went to")
+    check(from({ id = "Otto-5", t = t2 - 20, player = "Lootie One", item = 16901 }), "loot share: (the other officer's copy, still naming the first owner)")
+    local legs = {}
+    for _, x in ipairs(Loot:Entries()) do if x.itemID == 16901 then legs[#legs + 1] = x end end
+    check(#legs == 1 and legs[1] == ours and legs[1].player == "Lootie Two", "loot share: and their untouched copy doesn't hand it back")
+    Loot:Reassign(ours, "Lootie Two")
+    check(ours.was == "Lootie One", "loot share: (given to the same player again: nothing changes)")
+
+    -- the same item for the same player later on is another drop
+    check(from({ id = "Otto-6", t = t2 + 20 + Loot.DEDUPE_SECONDS + 1, player = "Lootie One", item = 16901 }), "loot share: (a second one, minutes later)")
+    legs = {}
+    for _, x in ipairs(Loot:Entries()) do if x.itemID == 16901 then legs[#legs + 1] = x end end
+    check(#legs == 2, "loot share: the same item for the same player minutes apart is two drops")
+    -- of copies nobody changed, the one updated last (the boss filled in) is the one shown
+    local t9 = now - 5000
+    check(from({ id = "Otto-9a", t = t9, player = "Lootie One", item = 16950 })
+        and from({ id = "Otto-9b", t = t9 + 10, rev = t9 + 30, player = "Lootie One", item = 16950, boss = "Golemagg" })
+        and from({ id = "Otto-9c", t = t9 + 20, player = "Lootie One", item = 16950 }), "loot share: (three untouched copies of one drop)")
+    local nines = {}
+    for _, x in ipairs(Loot:Entries()) do if x.itemID == 16950 then nines[#nines + 1] = x end end
+    check(#nines == 1 and nines[1].id == "Otto-9b" and nines[1].boss == "Golemagg", "loot share: of untouched copies, the one updated last is shown")
+
+    -- we don't write down a drop another officer's copy already covers
+    STUB.instance = { "Skyreach Spire", "raid" }
+    local wasLeader = STUB.isLeader
+    STUB.isLeader = true
+    local s = Att:Start()
+    local t3 = ns.Now()
+    check(from({ id = "Otto-7", t = t3, player = "Lootie One", item = 16902, boss = "Garr", night = "elsewhere" }), "loot share: (their entry reaches us first)")
+    n = count()
+    check(Loot:Record("Lootie One", STUB.Link(16902, "Stormrage Pauldrons"), "chat") == nil and count() == n,
+        "loot share: a drop another officer already logged isn't logged again")
+    local fresh = Loot:Record("Lootie Two", STUB.Link(16903, "Stormrage Belt"), "chat")
+    check(fresh and store[fresh.id] and store[fresh.id].night == s.id and store[fresh.id].item == 16903, "loot share: one nobody has is, and is shared")
+    -- deleted, then reported again by the game a moment later: it stays deleted
+    Loot:Delete(fresh)
+    n = count()
+    check(Loot:Record("Lootie Two", STUB.Link(16903, "Stormrage Belt"), "history") == nil and count() == n, "loot share: a deleted drop reported again stays deleted")
+
+    -- the other officer's night isn't the one we show: their loot still counts for ours
+    Att:End(s)
+    Att.sessionsCache, Loot.counts = nil, nil
+    local theirs = G.loot["Otto-7"]
+    check(theirs.sessionId == "elsewhere" and Loot:NightOf(theirs) == s.id, "loot share: loot from the other officer's recording belongs to the night we show")
+    Loot.night = s.id
+    local onNight = false
+    for _, x in ipairs(Loot:Filtered()) do if x == theirs then onNight = true end end
+    Loot.night = nil
+    check(onNight and Loot:Counts()["Lootie One"].total >= 1, "loot share: (it's listed under that night and counted)")
+    check(Loot:NightOf({ t = now - 9 * 86400, sessionId = "gone" }) == "gone", "loot share: (loot from no night we know keeps its own)")
+
+    -- what was never shared goes out once
+    G.loot["Local-1"] = { id = "Local-1", t = ns.Now(), player = "Lootie One", itemID = 16904, link = STUB.Link(16904, "Stormrage Bracers"), tag = "ms", rev = ns.Now() }
+    Sync.AmOfficer = function() return false end
+    check(Loot:ShareMissed() == 0 and store["Local-1"] == nil, "loot share: someone who isn't an officer shares nothing")
+    Loot:SetTag(G.loot["Local-1"], "os")
+    check(store["Local-1"] == nil and G.loot["Local-1"].tag == "os", "loot share: (their log still works, on their computer)")
+    Sync.AmOfficer = function() return true end
+    check(Loot:ShareMissed() == 1 and store["Local-1"] and store["Local-1"].tag == "os" and Loot:ShareMissed() == 0,
+        "loot share: an officer's unshared entries go out, once")
+
+    -- an item this computer hasn't seen: its name is filled in when the list is next drawn
+    local realLink = ns.Gear.Link
+    ns.Gear.Link = function(id) return ns.Wishlist.MakeLink(id, "Loading...", nil) end
+    check(from({ id = "Otto-8", t = ns.Now(), player = "Lootie Two", item = 16905 }) and G.loot["Otto-8"].link:find("[Loading...]", 1, true),
+        "loot share: (an item we've never seen arrives without its name)")
+    ns.Gear.Link = function(id) return STUB.Link(id, "Stormrage Boots") end
+    SlashCmdList.POGRAID("loot")
+    Loot.night, Loot.player, Loot.search = nil, nil, nil
+    Loot:Refresh()
+    ns.Gear.Link = realLink
+    check(not G.loot["Otto-8"].link:find("[Loading...]", 1, true) and Loot.ItemID(G.loot["Otto-8"].link) == 16905, "loot share: and gets it once the game knows it")
+
+    -- a year on, the shared copy goes too
+    local old = { id = "Otto-old", by = mate, author = mate, t = ns.Now() - Att.KEEP - 10, rev = ns.Now() - Att.KEEP - 10, player = "Lootie One", item = 16900 }
+    check(not Sync:Apply(def, old), "loot share: an entry more than a year old isn't taken")
+
+    G.players["Lootie One"], G.players["Lootie Two"] = nil, nil
+    for id in pairs(store) do store[id] = nil end
+    for id, r in pairs(keepStore) do store[id] = r end
+    G.loot, G.sessions, G.activeSession = keepLoot, keepSessions, keepActive
+    Att.sessionsCache, Loot.counts, Loot.shown, Sync.index = nil, nil, nil, nil
+    Sync.IsOfficer, Sync.AmOfficer = realOfficer, realAm
+    STUB.isLeader = wasLeader
+    STUB.instance = { "Stormwind", "none" }
+    ns.Editor:ShowTab("home")
+end)()
+
+-- 0.21.0: the loot council (Jake: "last few items received and on what date, maybe a quick and easy way to see
+-- who hasnt received an item in a while") ---------------------------------------------------------------------
+;(function()
+    local Council, Loot, Att, Sync = ns.Council, ns.Loot, ns.Attendance, ns.Sync
+    local G = ns.db.guild
+    local store, wish, gear = Sync:Store("loot"), Sync:Store("wish"), Sync:Store("gear")
+    local keepLoot, keepStore, keepSessions, keepActive, keepRoster = G.loot, {}, G.sessions, G.activeSession, STUB.roster
+    for id, rec in pairs(store) do keepStore[id] = rec end
+    for id in pairs(store) do store[id] = nil end
+    G.loot, G.sessions, G.activeSession = {}, {}, nil
+    local function fresh() Att.sessionsCache, Att.cache, Loot.counts, Loot.shown = nil, nil, nil, nil end
+    fresh()
+    local realAm, realOfficer = Sync.AmOfficer, Sync.IsOfficer
+    Sync.AmOfficer = function() return true end
+    Sync.IsOfficer = function() return true end
+    local A, B, C = "Lootie One", "Lootie Two", "Lootie Three"
+    G.players[A] = { inGuild = true, class = "DRUID", rank = "Raider" }
+    G.players[B] = { inGuild = true, class = "ROGUE", rank = "Raider" }
+    G.players[C] = { inGuild = true, class = "MAGE", rank = "Trial" }
+    local now = ns.Now()
+    local DAY = 86400
+    local function night(id, ago, who)
+        local s = { id = id, name = "Molten Core", start = now - ago, stop = now - ago + 3 * 3600, lastSnap = now - ago + 3 * 3600,
+            snaps = 1, present = {}, benchSnaps = {}, overrides = {}, bosses = {} }
+        for _, n in ipairs(who) do s.present[n] = 1 end
+        G.sessions[id] = s
+        return s
+    end
+    local n1 = night("N1", 15 * DAY, { A })
+    local n2 = night("N2", 8 * DAY, { A, B })
+    local n3 = night("N3", 1 * DAY, { A, B, C })
+    local function drop(id, s, who, item, name, tag, after)
+        G.loot[id] = { id = id, t = s.start + (after or 600), player = who, itemID = item, link = STUB.Link(item, name), quality = 4,
+            sessionId = s.id, tag = tag, rev = s.start + (after or 600) }
+    end
+    drop("L1", n1, A, 16900, "Stormrage Cover", "ms")
+    drop("L2", n3, B, 16901, "Bloodfang Hood", "ms")
+    drop("L3", n3, B, 16902, "Offspec Staff", "os", 900)
+    drop("L4", n2, A, 16903, "Banked Ring", "bank")
+    fresh()
+    STUB.roster = nil
+
+    -- who is due: the most raids since a main spec item
+    Council.scope, Council.item, Council.sel, Council.note = nil, nil, nil, nil
+    check(Council:Scope() == "all", "council: outside a raid, everyone who has raided is listed")
+    local rows = Council:Rows()
+    local order = {}
+    for i, r in ipairs(rows) do order[i] = r.name .. "=" .. r.since end
+    check(table.concat(order, ",") == A .. "=2," .. C .. "=1," .. B .. "=0",
+        "council: most due first: the most raids attended since their last main spec item (" .. table.concat(order, ",") .. ")")
+    check(rows[1].last == G.loot.L1 and #rows[1].items == 2 and rows[1].items[1] == G.loot.L4 and rows[1].ms == 1,
+        "council: an item for the bank doesn't count as their last one; it's still in their loot, newest first")
+    check(rows[2].last == nil and rows[2].since == 1 and #rows[2].items == 0, "council: someone who's never had one counts every raid they came to")
+    check(rows[3].last == G.loot.L2 and rows[3].ms == 1 and #rows[3].items == 2, "council: off spec loot doesn't reset the count")
+    check(rows[1].att8 > rows[3].att8 and rows[3].att8 > rows[2].att8 and rows[1].att4 > 0, "council: with their attendance")
+
+    -- an item up for a decision: whoever has it on a wishlist first
+    local cloak = STUB.Link(17102, "Cloak of the Shrouded Mists")
+    wish[B] = { id = B, author = B, by = B, t = now, rev = now, ids = ns.Crafting.Pack({ 17102, 16900 }) }
+    wish[C] = { id = C, author = C, by = C, t = now, rev = now, ids = ns.Crafting.Pack({ 18000 }) }
+    check(Council:SetItem("look " .. cloak .. " here") and Council.item.id == 17102 and Council.item.link == cloak, "council: an item is picked by its link")
+    rows = Council:Rows()
+    check(rows[1].name == B and rows[1].wants == true and rows[2].name == A and rows[2].wants == nil and rows[3].name == C and rows[3].wants == false,
+        "council: whoever has the item on their wishlist comes first; no shared wishlist is not a no")
+    check(Council:SetItem("no link") == nil and Council.item == nil, "council: (text that isn't an item clears it)")
+
+    -- the page
+    SlashCmdList.POGRAID("council")
+    check(Council.page and Council.page:IsVisible() and Council.body:IsShown() and not Council.locked:IsShown(), "council: /pog council opens it, for an officer")
+    local page, tbl, side = Council.page, Council.table, Council.side
+    local pl, pt, pw = STUB.rect(page)
+    local tl, tt, tw, th = STUB.rect(tbl)
+    local sl, st, sw, sh = STUB.rect(side)
+    local bl, bt, bw, bh = STUB.rect(Council.box)
+    local kl, kt, kw = STUB.rect(Council.scopeBtn)
+    check(tl - pl == 12 and (pl + pw) - (sl + sw) == 12 and sl - (tl + tw) == 12 and tt == st and th == sh and pt - (tt - th) - 608 == -12
+        and sw == 264 and tw == 602,
+        "council: the list and the picked player's card keep the page margins, one gap apart, same top and bottom")
+    check(bl == tl and bt - pt == -30 and kl == sl and kw == sw and kt == bt, "council: the item box heads the list, Show heads the card")
+    local r1 = Council.rows[1]
+    check(r1.cells.player:GetText() == "Lootie One" and r1.cells.item:GetText() == G.loot.L1.link and r1.cells.date:GetText() == date("%m/%d", G.loot.L1.t)
+        and r1.cells.since:GetText() == "2" and r1.cells.ms:GetText() == "1" and r1.cells.wish:GetText() == "" and r1.sel:IsShown(),
+        "council: a row says who, their last main spec item and its date, raids since, and items; the first is picked")
+    check(Council.rows[2].cells.item:GetText() == "Nothing yet" and Council.rows[2].cells.date:GetText() == "" and not Council.rows[4]:IsShown()
+        and not Council.empty:IsShown(), "council: someone with nothing says so")
+    check(side:IsShown() and side.name:GetText() == "Lootie One" and side.sub:GetText() == "Raider" and side.facts[1].value:GetText():find(" / ", 1, true)
+        and side.facts[3].label:GetText() == "Raids since the last one" and side.facts[3].value:GetText() == "2" and not side.facts[4].label:IsShown(),
+        "council: the card has the picked raider's attendance and how long they've waited")
+    check(side.loot[1].entry == G.loot.L4 and side.loot[1].tag:GetText() == "Bank" and side.loot[1].date:GetText() == date("%m/%d", G.loot.L4.t)
+        and side.loot[2].entry == G.loot.L1 and side.loot[2].tag:GetText() == "MS" and not side.loot[3]:IsShown() and not side.none:IsShown(),
+        "council: and their recent loot with dates and tags")
+    check(not side.give:IsShown() and not side.other:IsShown() and not Council.clearBtn:IsShown()
+        and Council.box.hint:GetText() == "Shift-click an item here", "council: nothing to give until an item is picked")
+    STUB.Script(Council.rows[2], "OnClick")
+    check(Council.sel == C and Council.rows[2].sel:IsShown() and not r1.sel:IsShown() and side.name:GetText() == "Lootie Three"
+        and side.facts[3].label:GetText() == "Raids attended" and side.none:IsShown(), "council: clicking a row picks that raider")
+    -- loot logged while the page is up shows on it
+    local banked = Loot:AddManual(C, STUB.Link(16910, "Shard for the bank"), "bank")
+    check(banked.tag == "bank" and side.loot[1].entry == banked and side.loot[1].tag:GetText() == "Bank" and not side.none:IsShown()
+        and Council.rows[2].cells.item:GetText() == "Nothing yet", "council: loot logged while the page is open shows on it")
+    G.loot[banked.id], store[banked.id] = nil, nil
+    fresh()
+    Council:Refresh()
+
+    -- shift-clicking an item with the page up picks it
+    local realInstant = C_Item.GetItemInfoInstant
+    C_Item.GetItemInfoInstant = function(id) return id, "Armor", "Cloth", "INVTYPE_CLOAK" end
+    gear[B] = { id = B, author = B, by = B, t = now, rev = now, race = 1, sex = 2, items = ns.Gear.Pack({ [15] = 18208, [1] = 16908 }) }
+    ChatEdit_InsertLink(cloak)
+    check(Council.item and Council.item.id == 17102 and Council.box.hint:GetText() == cloak and Council.clearBtn:IsShown(), "council: shift-clicking an item picks it")
+    check(Council.rows[1].cells.player:GetText() == "Lootie Two" and Council.rows[1].cells.wish:GetText() == "Wants"
+        and Council.status:GetText() == "On 1 wishlist here: first in the list.", "council: the list re-sorts around it")
+    STUB.Script(Council.rows[1], "OnClick")
+    check(side.facts[4].label:GetText() == "Wishlist" and side.facts[4].value:GetText() == "Wants it" and side.facts[5].label:GetText() == "Wearing"
+        and Loot.ItemID(side.facts[5].value:GetText()) == 18208 and not side.facts[6].label:IsShown() and side.give:IsShown() and side.other:IsShown(),
+        "council: with an item, the card says if they want it and what they wear in its place")
+    STUB.Script(Council.rows[2], "OnClick")
+    check(side.name:GetText() == "Lootie One" and side.facts[4].value:GetText() == "None shared" and side.facts[5].value:GetText() == "Not shared",
+        "council: a raider without the addon still shows, with what the officers recorded")
+    local gl, gt, gw, gh = STUB.rect(side.give)
+    local ol, ot, ow = STUB.rect(side.other)
+    check(gl - sl == 10 and (sl + sw) - (ol + ow) == 10 and ol - (gl + gw) == 8 and gt == ot and (gt - gh) - (st - sh) == 10,
+        "council: the Give buttons span the card's foot inside its margin")
+
+    -- giving it: in the log at once, tagged; the loot line that follows is the same item, once
+    STUB.instance = { "Skyreach Spire", "raid" }
+    local wasLeader = STUB.isLeader
+    STUB.isLeader = true
+    local s = Att:Start()
+    s.rosterId = nil -- (or everyone on the test roster counts as a raider of this night)
+    fresh()
+    Council:Refresh()
+    Council.sel = A
+    local menu = Council:OtherMenu()
+    check(#menu == 5 and menu[2].text == "Off spec" and menu[5].text == "Guild bank", "council: Other offers the tags besides main spec")
+    local count = ns.Count(G.loot)
+    menu[2].func()
+    local given
+    for _, e in pairs(G.loot) do if e.itemID == 17102 then given = e end end
+    check(given and ns.Count(G.loot) == count + 1 and given.player == A and given.tag == "os" and given.aw and given.sessionId == s.id
+        and store[given.id] and store[given.id].aw == true and store[given.id].tag == "os" and store[given.id].ed == given.ed,
+        "council: giving an item writes it in the log at once, tagged, and shares it")
+    check(Council.item == nil and Council.status:GetText():find("Given. ", 1, true) == 1 and Council.status:GetText():find("Lootie One, off spec", 1, true)
+        and not side.give:IsShown(), "council: and the page goes back to who is due, saying what was given")
+    STUB.Advance(300)
+    check(Loot:Record(A, cloak, "chat") == nil and ns.Count(G.loot) == count + 1 and given.matched and given.tag == "os",
+        "council: the master looter handing it over minutes later is that entry, not a second item")
+    STUB.Advance(200)
+    local again = Loot:Record(A, cloak, "chat")
+    check(again and again ~= given and ns.Count(G.loot) == count + 2, "council: (a second one of the same after that is its own drop)")
+    Loot:Delete(again)
+    -- the other way round: handed over first, decided on the page after
+    local belt = STUB.Link(16904, "Stormrage Belt")
+    local first = Loot:Record(B, belt, "chat")
+    STUB.Advance(240)
+    Council:SetItem(belt)
+    Council.sel = B
+    count = ns.Count(G.loot)
+    local e = Council:Award("de")
+    check(first and e == first and first.tag == "de" and ns.Count(G.loot) == count and not first.aw, "council: an item already handed over just gets its tag")
+    Council:SetItem(belt)
+    Council.sel = B
+    check(Council:Award("nonsense") == nil and Council.item ~= nil, "council: (only a tag we know)")
+    check(Loot:Award(B, belt, "nonsense") == nil and Loot:Award(nil, belt, "ms") == nil and Loot:Award(B, "no link", "ms") == nil and first.tag == "de",
+        "council: (the log takes an award only with a player, an item and a known tag)")
+    -- another officer's untouched copy written a moment after a decision doesn't undo it
+    local def = Sync.collections.loot
+    check(Sync:Apply(def, { id = "Otto-c1", by = "Otto", author = "Otto", t = given.t + 5, rev = given.t + 5, player = A, item = 17102, tag = "ms" }),
+        "council: (another officer's copy of the awarded drop arrives)")
+    local shown
+    for _, x in ipairs(Loot:Entries()) do if x.itemID == 17102 then shown = x end end
+    check(shown == given and shown.tag == "os", "council: a decision counts over a copy nobody touched, even one written after it")
+
+    -- in a raid: who's here
+    Council:SetItem(nil)
+    STUB.roster = { { name = A, class = "DRUID" }, { name = C, class = "MAGE" } }
+    Council.scope = nil
+    fresh()
+    Council:Refresh()
+    check(Council:Scope() == "raid" and #Council.data == 2 and Council.scopeBtn.label:GetText() == "In the raid", "council: in a raid, the raid is listed")
+    Council:ScopeMenu()[3].func()
+    check(Council:Scope() == "all" and #Council.data == 3 and Council.scopeBtn.label:GetText() == "All raiders", "council: Show switches to all raiders")
+    Council:ScopeMenu()[2].func()
+    STUB.roster = nil
+    Council:Refresh()
+    check(#Council.data == 0 and Council.empty:IsShown() and Council.empty:GetText():find("not in a raid", 1, true) and not side:IsShown(),
+        "council: asked for the raid outside one, it says so")
+    Council.scope = nil
+
+    -- officers only
+    Council:SetItem(belt)
+    Sync.AmOfficer = function() return false end
+    Council:Refresh()
+    count = ns.Count(G.loot)
+    check(Council.locked:IsShown() and not Council.body:IsShown() and Council:Award("ms") == nil and ns.Count(G.loot) == count,
+        "council: someone who isn't an officer sees that it's for officers, and can give nothing")
+    Sync.AmOfficer = function() return true end
+
+    C_Item.GetItemInfoInstant = realInstant
+    Att:End(s)
+    Council.scope, Council.item, Council.sel, Council.note, Council.data = nil, nil, nil, nil, nil
+    G.players[A], G.players[B], G.players[C] = nil, nil, nil
+    wish[B], wish[C], gear[B] = nil, nil, nil
+    for id in pairs(store) do store[id] = nil end
+    for id, r in pairs(keepStore) do store[id] = r end
+    G.loot, G.sessions, G.activeSession = keepLoot, keepSessions, keepActive
+    Sync.AmOfficer, Sync.IsOfficer = realAm, realOfficer
+    Sync.index = nil
+    fresh()
+    STUB.roster, STUB.isLeader = keepRoster, wasLeader
+    STUB.instance = { "Stormwind", "none" }
+    ns.Editor:ShowTab("home")
+end)()
 
 return results

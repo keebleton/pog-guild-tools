@@ -1,4 +1,10 @@
-# Pog Guild Tools 0.20.11
+# Pog Guild Tools 0.21.0
+
+- **Kill on sight:** someone who only shares a first name with a marked player is no longer called out, and killing them no longer counts. A kill now needs the whole name to fit (or a mark that is a first name alone).
+- **New: Loot council (Raid > Council, officers only).** A list of your raiders with the most overdue first: each one's last main spec item and its date, how many raids they have attended since, their attendance, and their recent loot. Shift-click a dropped item and the list re-sorts around it: whoever has it on their wishlist comes first, and you can see what each raider wears in that slot. Pick a raider and click Give to write it in the loot log with its tag. Raiders don't need the addon for any of this.
+- **Loot: officers share the log.** Every officer in the raid records loot, and it now reaches the other officers on its own, like attendance nights do. A drop two officers both saw shows once. Tags, giving an item to someone else and deletes are shared too. Only officers can add to the log or change it.
+
+New in 0.20.11:
 
 - **Kill on sight:** no more call-outs inside battlegrounds. Kills there still count for the hunters board.
 

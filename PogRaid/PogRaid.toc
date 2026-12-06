@@ -2,7 +2,7 @@
 ## Title: Pog Guild Tools
 ## Notes: Guild dashboard, message board, group finder, raid rosters, attendance, loot log, LFG and group finder, wishlist, crafting directory, player profiles, raid plans, a kill on sight list, guildies on the world map, and games: Sapper Sweeper, Gem Cutter, Wowdle and ranked duels.
 ## Author: Jake McMichael
-## Version: 0.20.11
+## Version: 0.21.0
 ## IconTexture: Interface\AddOns\PogRaid\Media\logo
 ## Category: Guild
 ## AddonCompartmentFunc: PogRaid_OnAddonCompartmentClick
@@ -37,6 +37,7 @@ Profiles.lua
 Wishlist.lua
 Dungeons.lua
 Gear.lua
+Council.lua
 Chat.lua
 Kos.lua
 GuildMap.lua

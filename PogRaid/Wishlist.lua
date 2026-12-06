@@ -151,6 +151,11 @@ function Wishlist.EquipLoc(id, slotText)
     return slotText and BY_TEXT[slotText:match("^[^,]+")] or nil
 end
 
+-- The inventory slots a kind of gear goes in ({ 11, 12 } for a ring), or nil.
+function Wishlist.EquipSlots(loc)
+    return loc and EQUIP[loc] or nil
+end
+
 ------------------------------------------------------------------------
 -- Our list (per character) and what we share
 ------------------------------------------------------------------------
