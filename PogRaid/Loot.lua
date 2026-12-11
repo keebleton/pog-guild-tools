@@ -36,6 +36,8 @@ local ROW_H = 22
 Loot.DEDUPE_SECONDS = 120
 Loot.NIGHT_SLACK = 1800  -- loot this long before or after a night still belongs to it
 Loot.AWARD_WINDOW = 600  -- an item given out by the council: its loot line may come this much later (or earlier)
+-- a looter may hand an item over long after the boss (at the end of the night): how far back a trade looks
+Loot.TRADE_WINDOW = 6 * 3600
 Loot.BOSS_WINDOW = 600   -- loot this soon after a kill is credited to that boss
 
 Loot.TAGS = {
@@ -166,6 +168,77 @@ function Loot.FromGuild(key)
     return p ~= nil and p.inGuild == true
 end
 
+-- Someone in our raid group, guild or not (0.21.1: an item handed straight to a pug used to go unrecorded).
+function Loot.InRaid(name)
+    if not name or not (IsInRaid and IsInRaid()) then return false end
+    for i = 1, GetNumGroupMembers() do
+        local n = GetRaidRosterInfo(i)
+        if n and ns.SameName(n, name) then return true end
+    end
+    return false
+end
+
+-- Who the master looter is, or nil (another loot method, or a client that doesn't say).
+function Loot.MasterLooter()
+    local ok, method, party, raid
+    if GetLootMethod then
+        ok, method, party, raid = pcall(GetLootMethod)
+    elseif C_PartyInfo and C_PartyInfo.GetLootMethod then
+        ok, method, party, raid = pcall(C_PartyInfo.GetLootMethod)
+    end
+    if not ok or secret(method) or secret(party) or secret(raid) then return nil end
+    local master = Enum and Enum.LootMethod and Enum.LootMethod.Masterlooter or 2
+    if method ~= "master" and method ~= master then return nil end
+    local name
+    if type(raid) == "number" and raid > 0 then
+        name = GetRaidRosterInfo(raid)
+    elseif party == 0 then
+        name = ns.PlayerName()
+    elseif type(party) == "number" then
+        name = UnitName("party" .. party)
+    end
+    if not name or secret(name) then return nil end
+    return name
+end
+
+-- Still with whoever picked it up? A drop the master looter looted, that nobody has handed on, given to
+-- someone, tagged or otherwise had a say on since. Those are the ones a night can end with by mistake
+-- (Jake's first raid: everything sat under the looter's name). Any officer's copy of the drop knowing it
+-- was the looter's is enough.
+function Loot:WithLooter(e)
+    -- (handing it on, a tag, an award: each is an officer's say, and stamps `ed`)
+    if not e or e.deleted or e.ed then return false end
+    if e.held then return true end
+    for _, o in pairs(G().loot) do
+        if o.held and o.itemID == e.itemID and first(o) == e.player and math.abs((o.t or 0) - (e.t or 0)) <= Loot.DEDUPE_SECONDS then
+            return true
+        end
+    end
+    return false
+end
+
+-- The items of a night (or of them all) still with the looter, newest first.
+function Loot:Leftovers(nightId)
+    local out = {}
+    for _, e in ipairs(self:Entries()) do
+        if self:WithLooter(e) and (not nightId or self:NightOf(e) == nightId) then out[#out + 1] = e end
+    end
+    return out
+end
+
+-- The night is over: say so if the looter still has things to their name.
+function Loot:Remind(s)
+    local left = s and self:Leftovers(s.id) or {}
+    if #left == 0 then return 0 end
+    local who = {}
+    for _, e in ipairs(left) do who[e.player] = (who[e.player] or 0) + 1 end
+    for name, n in pairs(who) do
+        ns.Print(("loot: %d item%s still down as %s's, who picked %s up as master looter. Trade %s on, or set who got %s in Raid > Loot.")
+            :format(n, n == 1 and " is" or "s are", display(name) or name, n == 1 and "it" or "them", n == 1 and "it" or "them", n == 1 and "it" or "them"))
+    end
+    return #left
+end
+
 -- The one place new loot lands. Returns the entry, or nil if skipped.
 function Loot:Record(player, link, source, boss)
     if not player or not link or secret(player) or secret(link) then return nil end
@@ -176,8 +249,10 @@ function Loot:Record(player, link, source, boss)
     local quality = Loot.Quality(link)
     if quality and quality < (G().lootMinQuality or 3) then return nil end
     local key = ns.Attendance:Key(player)
-    if not Loot.FromGuild(key) then return nil end
+    if not Loot.FromGuild(key) and not Loot.InRaid(player) then return nil end
     local now = ns.Now()
+    local looter = Loot.MasterLooter()
+    local held = looter ~= nil and ns.Attendance:Key(looter) == key
     -- already written down: by us from another source, or by another officer whose copy has reached us. One
     -- an officer deleted or gave to someone else counts too, or the next report of the same drop would put
     -- it back.
@@ -198,7 +273,7 @@ function Loot:Record(player, link, source, boss)
         end
     end
     local e = { id = ns.NewId(), t = now, player = key, itemID = itemID, link = link, quality = quality,
-        boss = boss or recentBoss(s), sessionId = s.id, tag = "ms", source = source }
+        boss = boss or recentBoss(s), sessionId = s.id, tag = "ms", source = source, held = held or nil }
     ns.Touch(e)
     G().loot[e.id] = e
     self:Share(e)
@@ -274,6 +349,71 @@ function Loot:Delete(e)
     edited(e)
     self:Share(e)
     self:Changed()
+end
+
+------------------------------------------------------------------------
+-- Trades (0.21.1). With plain master loot the looter picks everything up
+-- and trades each item to whoever won the roll, and the game's loot line
+-- only ever names the looter (Jake, after the first raid: "doesnt look
+-- like the true recipients were tracked"). A trade is only seen by the two
+-- in it, so this works when one of them is an officer with the addon,
+-- which the master looter is.
+------------------------------------------------------------------------
+-- An item of `from`'s in the log went to `to` in a trade: it's theirs now. Returns the entry, or nil when
+-- the log has no such item under the giver's name (an ordinary trade).
+function Loot:Traded(from, to, link)
+    local itemID = Loot.ItemID(link)
+    if not itemID or not from or not to then return nil end
+    local giver, taker = ns.Attendance:Key(from), ns.Attendance:Key(to)
+    if giver == taker then return nil end
+    local now = ns.Now()
+    local entries = self:Entries()
+    -- two of one item in the looter's bags: the older one goes first
+    local held
+    for _, e in ipairs(entries) do
+        local age = now - (e.t or 0)
+        if e.player == giver and e.itemID == itemID and age >= 0 and age <= Loot.TRADE_WINDOW and (not held or e.t < held.t) then
+            held = e
+        end
+    end
+    if not held then return nil end
+    -- the council already wrote it down for them: the looter's line was the same item
+    for _, e in ipairs(entries) do
+        if e ~= held and e.aw and not e.matched and e.player == taker and e.itemID == itemID and now - (e.t or 0) <= Loot.TRADE_WINDOW then
+            e.matched = true
+            self:Delete(held)
+            return e
+        end
+    end
+    self:Reassign(held, taker)
+    ns.Print(("loot: %s is now down as %s's"):format(held.link or "the item", display(taker) or taker))
+    return held
+end
+
+-- What is in the trade window right now: who with, what we give and what we get. The seventh slot isn't
+-- traded (it's for enchanting).
+function Loot:TradeSnapshot()
+    if not GetTradePlayerItemLink then return end
+    local first, last = UnitName("NPC")
+    if not first or secret(first) or secret(last) then return end
+    local t = { who = (last and last ~= "") and (first .. " " .. last) or first, give = {}, get = {} }
+    for i = 1, 6 do
+        local a = GetTradePlayerItemLink(i)
+        if a and not secret(a) then t.give[#t.give + 1] = a end
+        local b = GetTradeTargetItemLink and GetTradeTargetItemLink(i)
+        if b and not secret(b) then t.get[#t.get + 1] = b end
+    end
+    self.trade = t
+end
+
+-- The trade went through: every item that changed hands and is in the log changes owner there too.
+function Loot:TradeDone()
+    local t = self.trade
+    self.trade = nil
+    if not t then return end
+    local me = ns.PlayerName()
+    for _, link in ipairs(t.give) do self:Traded(me, t.who, link) end
+    for _, link in ipairs(t.get) do self:Traded(t.who, me, link) end
 end
 
 ------------------------------------------------------------------------
@@ -667,6 +807,7 @@ function Loot:Build(page)
     self.exportBtn = UI.Button(page, "Export", 92, BAR_H, function(b)
         UI.ShowMenu(b, {
             { text = "Export", header = true },
+            { text = "Copy for the website", func = function() if ns.Export then ns.Export:Copy() end end },
             { text = "Copy for Discord", func = function() UI.CopyBox("Loot for Discord", self:DiscordText()) end },
             { text = "Copy as CSV", func = function() UI.CopyBox("Loot (CSV, paste into a spreadsheet)", self:CSV()) end },
         })
@@ -807,9 +948,15 @@ function Loot:RefreshTable()
             row.cells.boss:SetText(e.boss or "")
             row.cells.boss:SetTextColor(0.7, 0.7, 0.75)
             local tag = TAG[e.tag]
-            row.cells.tag:SetText(tag and tag.short or "")
-            local off = e.tag ~= "ms"
-            row.cells.tag:SetTextColor(off and 0.6 or 0.4, off and 0.6 or 0.85, off and 0.65 or 0.45)
+            if self:WithLooter(e) then
+                -- picked up by the master looter and not handed on (or settled) yet
+                row.cells.tag:SetText("Held")
+                row.cells.tag:SetTextColor(1.00, 0.62, 0.20)
+            else
+                row.cells.tag:SetText(tag and tag.short or "")
+                local off = e.tag ~= "ms"
+                row.cells.tag:SetTextColor(off and 0.6 or 0.4, off and 0.6 or 0.85, off and 0.65 or 0.45)
+            end
             row:Show()
         else
             row:Hide()
@@ -842,6 +989,24 @@ ns.On("PLAYER_LOGIN", function()
 end)
 
 ns.On("CHAT_MSG_LOOT", function(msg) Loot:OnChat(msg) end)
+
+-- The trade window: what's in it is noted each time either side accepts (the items can't change after that
+-- without the accept being taken back, and the window is empty by the time the game says the trade is
+-- complete), and thrown away if the trade is called off.
+ns.On("TRADE_SHOW", function() Loot.trade = nil end)
+ns.On("TRADE_ACCEPT_UPDATE", function(mine, theirs)
+    if mine == 1 or theirs == 1 then Loot:TradeSnapshot() end
+end)
+ns.On("TRADE_REQUEST_CANCEL", function() Loot.trade = nil end)
+ns.On("UI_INFO_MESSAGE", function(a, b)
+    local msg = type(b) == "string" and b or a
+    if type(msg) ~= "string" or secret(msg) then return end
+    if ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then
+        Loot:TradeDone()
+    elseif ERR_TRADE_CANCELLED and msg == ERR_TRADE_CANCELLED then
+        Loot.trade = nil
+    end
+end)
 
 -- Personal loot on modern clients: (encounterID, itemID, itemLink, quantity, playerName, className)
 ns.On("ENCOUNTER_LOOT_RECEIVED", function(encounterID, _, itemLink, _, playerName)

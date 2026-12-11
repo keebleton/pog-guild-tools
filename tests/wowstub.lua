@@ -555,6 +555,15 @@ end
 
 
 -- loot ----------------------------------------------------------------------
+-- the loot method: STUB.loot = { "master", partyID, raidID } (nil: the game has no such thing to ask)
+STUB.loot = nil
+function GetLootMethod() if STUB.loot then return STUB.loot[1], STUB.loot[2], STUB.loot[3] end return "group" end
+-- the trade window: STUB.trade = { give = { links }, get = { links } }, with STUB.units.NPC the other player
+ERR_TRADE_COMPLETE = "Trade complete."
+ERR_TRADE_CANCELLED = "Trade cancelled."
+STUB.trade = nil
+function GetTradePlayerItemLink(i) return STUB.trade and STUB.trade.give[i] end
+function GetTradeTargetItemLink(i) return STUB.trade and STUB.trade.get[i] end
 LOOT_ITEM = "%s receives loot: %s."
 LOOT_ITEM_MULTIPLE = "%s receives loot: %sx%d."
 LOOT_ITEM_SELF = "You receive loot: %s."

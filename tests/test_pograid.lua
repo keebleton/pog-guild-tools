@@ -12253,4 +12253,395 @@ end)()
     ns.Editor:ShowTab("home")
 end)()
 
+-- 0.21.1: a trade moves the item in the log (Jake, after the first raid with plain master loot: "we just used the
+-- default master loot stuff and traded the items to people who won the roll. doesnt look like the true recipients
+-- were tracked") ----------------------------------------------------------------------------------------------
+;(function()
+    local Loot, Sync = ns.Loot, ns.Sync
+    local G = ns.db.guild
+    local keepLoot = G.loot
+    G.loot = {}
+    Loot.counts = nil
+    local realAm = Sync.AmOfficer
+    Sync.AmOfficer = function() return true end
+    local me = ns.PlayerName()
+    local sword, belt, ring = STUB.Link(17182, "Sulfuras"), STUB.Link(16864, "Belt of Might"), STUB.Link(17063, "Band of Accuria")
+    local function shown(id)
+        local out = {}
+        for _, e in ipairs(Loot:Entries()) do if e.itemID == id then out[#out + 1] = e end end
+        return out
+    end
+    local function trade(who, give, get, how)
+        STUB.units.NPC = { first = who:match("^(%S+)"), last = who:match("^%S+ (.+)$") }
+        STUB.trade = { give = {}, get = {} }
+        STUB.Fire("TRADE_SHOW")
+        STUB.trade = { give = give or {}, get = get or {} }
+        STUB.Fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+        STUB.Fire("TRADE_ACCEPT_UPDATE", 0, 1)
+        STUB.Fire("TRADE_ACCEPT_UPDATE", 1, 1)
+        -- the window is empty again by the time the game says how it went
+        STUB.trade = { give = {}, get = {} }
+        STUB.Fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+        STUB.Fire("TRADE_ACCEPT_UPDATE", 0, 0)
+        STUB.Fire("TRADE_CLOSED")
+        STUB.trade = nil
+        if how == "cancel" then STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_CANCELLED)
+        elseif how == "old" then STUB.Fire("UI_INFO_MESSAGE", ERR_TRADE_COMPLETE)
+        else STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE) end
+    end
+
+    -- we looted the boss as master looter, and hand the sword to the winner
+    local held = Loot:AddManual(me, sword, "ms")
+    local other = Loot:AddManual(me, belt, "ms")
+    me = held.player
+    STUB.printed = {}
+    trade("Winnie Roll", { sword })
+    check(held.player == "Winnie Roll" and held.was == me and held.ed and #shown(17182) == 1 and other.player == me
+        and printedContains("is now down as Winnie Roll's"), "trade: an item the looter trades away goes to who got it")
+    check(Loot.trade == nil, "trade: (and the trade is forgotten)")
+    -- the same trade can't count twice, and something that isn't in the log is just a trade
+    STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE)
+    trade("Someone Else", { ring })
+    check(held.player == "Winnie Roll" and #shown(17063) == 0 and other.player == me, "trade: a trade of something that isn't in the log changes nothing")
+    -- called off
+    trade("Someone Else", { belt }, nil, "cancel")
+    STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE)
+    check(other.player == me and other.was == nil, "trade: a trade that was called off changes nothing")
+    STUB.units.NPC = { first = "Someone", last = "Else" }
+    STUB.trade = { give = { belt }, get = {} }
+    STUB.Fire("TRADE_SHOW")
+    STUB.Fire("TRADE_ACCEPT_UPDATE", 1, 0)
+    check(Loot.trade and Loot.trade.who == "Someone Else" and #Loot.trade.give == 1, "trade: (what's in the window is noted when a side accepts)")
+    STUB.Fire("TRADE_REQUEST_CANCEL")
+    STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE)
+    check(other.player == me, "trade: (nor one that was turned down)")
+    -- the winner hands it back, and it goes to someone else (the game's message alone, as older clients send it)
+    trade("Winnie Roll", nil, { sword }, "old")
+    check(held.player == me and held.was == me, "trade: an item handed back to us is ours again")
+    trade("Second Pick", { sword, belt })
+    check(held.player == "Second Pick" and other.player == "Second Pick" and #shown(17182) == 1 and #shown(16864) == 1,
+        "trade: every item in the trade changes owner")
+    -- two of one item in the bags: the older one goes first, then the other
+    G.loot = {}
+    local a = Loot:AddManual(me, ring, "ms")
+    local b = Loot:AddManual(me, ring, "ms")
+    a.t, b.t = ns.Now() - 600, ns.Now() - 300
+    trade("Winnie Roll", { ring })
+    check(a.player == "Winnie Roll" and b.player == me, "trade: of two of the same item, the older one goes first")
+    trade("Second Pick", { ring })
+    check(b.player == "Second Pick" and a.player == "Winnie Roll", "trade: (then the other)")
+    -- an item from another night is nobody's business
+    G.loot = {}
+    local ancient = Loot:AddManual(me, ring, "ms")
+    ancient.t = ns.Now() - Loot.TRADE_WINDOW - 5
+    trade("Winnie Roll", { ring })
+    check(ancient.player == me, "trade: an item from long ago isn't touched")
+    ancient.t = ns.Now() - Loot.TRADE_WINDOW + 5
+    trade("Winnie Roll", { ring })
+    check(ancient.player == "Winnie Roll", "trade: (hours later the same night is)")
+    -- the council already gave it to them: the looter's own line goes, and theirs stays, once
+    G.loot = {}
+    local mine = Loot:AddManual(me, sword, "ms")
+    mine.t = ns.Now() - 60
+    local given = Loot:Award("Winnie Roll", sword, "os")
+    check(given and given ~= mine and #shown(17182) == 2, "trade: (the council's award and the looter's line are two lines)")
+    trade("Winnie Roll", { sword })
+    local left = shown(17182)
+    check(#left == 1 and left[1] == given and given.tag == "os" and mine.deleted and given.matched, "trade: an item the council already gave them isn't counted twice")
+    -- only the other side has accepted so far when the game completes it: still noted
+    G.loot = {}
+    local late = Loot:AddManual(me, belt, "ms")
+    STUB.units.NPC = { first = "Winnie", last = "Roll" }
+    STUB.trade = { give = { belt }, get = {} }
+    STUB.Fire("TRADE_SHOW")
+    STUB.Fire("TRADE_ACCEPT_UPDATE", 0, 1)
+    STUB.trade = nil
+    STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE)
+    check(late.player == "Winnie Roll", "trade: the other side accepting first is enough to note the trade")
+    -- a new trade starts clean: what the last one held (it never finished) isn't carried over
+    local stale = Loot:AddManual(me, ring, "ms")
+    Loot.trade = { who = "Winnie Roll", give = { ring }, get = {} }
+    STUB.Fire("TRADE_SHOW")
+    STUB.Fire("UI_INFO_MESSAGE", 1, ERR_TRADE_COMPLETE)
+    check(stale.player == me and Loot.trade == nil, "trade: a new trade window forgets the last one")
+    STUB.printed = {}
+    check(Loot:Traded(me, me, ring) == nil and #STUB.printed == 0 and stale.was == nil, "trade: (nobody trades with themselves)")
+    -- nothing to read: no window, or a name the game keeps to itself
+    local realLink = GetTradePlayerItemLink
+    GetTradePlayerItemLink = nil
+    Loot.trade = nil
+    Loot:TradeSnapshot()
+    GetTradePlayerItemLink = realLink
+    STUB.units.NPC = nil
+    Loot:TradeSnapshot()
+    check(Loot.trade == nil and Loot:Traded(me, me, sword) == nil and Loot:Traded(me, "Winnie Roll", "no link") == nil, "trade: nothing to go on is left alone")
+
+    STUB.units.NPC, STUB.trade = nil, nil
+    G.loot = keepLoot
+    Loot.counts, Loot.trade = nil, nil
+    Sync.AmOfficer = realAm
+    local store = Sync:Store("loot")
+    if store then for id, r in pairs(store) do if not keepLoot[id] then store[id] = nil end end end
+    Sync.index = nil
+end)()
+
+-- 0.21.1: loot for pugs in the raid, items still with the looter, rosters from the website and the export for it
+-- (Jake: "yes build all of it") -----------------------------------------------------------------------------
+;(function()
+    local Loot, Att, Roster, Sync, Export, UI = ns.Loot, ns.Attendance, ns.Roster, ns.Sync, ns.Export, ns.UI
+    local G = ns.db.guild
+    local keepLoot, keepSessions, keepActive, keepRosters, keepSelected = G.loot, G.sessions, G.activeSession, G.rosters, G.selected
+    local keepRaid, keepInstance, keepLeader, keepMin = STUB.roster, STUB.instance, STUB.isLeader, G.lootMinQuality
+    local realAm = Sync.AmOfficer
+    Sync.AmOfficer = function() return true end
+    G.loot, G.sessions, G.activeSession, G.rosters, G.selected = {}, {}, nil, {}, nil
+    G.lootMinQuality = 3
+    local function fresh() Att.sessionsCache, Att.cache, Loot.counts, Loot.shown = nil, nil, nil, nil end
+    fresh()
+    local me = ns.PlayerName()
+    local R1, R2, R3, R4 = Att:Key("Raider01"), Att:Key("Raider02"), Att:Key("Raider03"), Att:Key("Raider04")
+    check(G.players[R1] and G.players[R1].inGuild and G.players[R4] and G.players[R4].inGuild and not G.players["Puggo Stranger"],
+        "site: (guild members and a stranger to work with)")
+
+    -- a raid with a pug in it; Raider01 is the master looter
+    STUB.instance = { "Skyreach Spire", "raid" }
+    STUB.isLeader = true
+    STUB.roster = { { name = "Raider01", class = "WARRIOR" }, { name = "Puggo Stranger", class = "MAGE" }, { name = me, class = "HUNTER" },
+        { name = "Raider02", class = "PRIEST" } }
+    STUB.loot = { "master", nil, 1 }
+    local s = Att:Start()
+    check(Loot.MasterLooter() == "Raider01" and Loot.InRaid("Puggo") and Loot.InRaid("Puggo Stranger") and not Loot.InRaid("Nobody")
+        and not Loot.InRaid(nil), "pug loot: (who is in the raid, and who hands out the loot)")
+    local wand, axe, robe, ring = STUB.Link(19861, "Touch of Chaos"), STUB.Link(17073, "Earthshaker"), STUB.Link(16815, "Robes of Prophecy"),
+        STUB.Link(19138, "Band of Sulfuras")
+    STUB.Fire("CHAT_MSG_LOOT", "Puggo receives loot: " .. wand .. ".")
+    STUB.Fire("CHAT_MSG_LOOT", "Nobody receives loot: " .. wand .. ".")
+    local es = Loot:Entries()
+    check(#es == 1 and es[1].player == "Puggo Stranger" and es[1].itemID == 19861 and not es[1].held and not Loot:WithLooter(es[1]),
+        "pug loot: an item given to someone in the raid from outside the guild is logged, and only them")
+    STUB.roster = nil
+    STUB.Fire("CHAT_MSG_LOOT", "Puggo receives loot: " .. ring .. ".")
+    check(#Loot:Entries() == 1, "pug loot: (outside a raid, strangers' loot is still nobody's business)")
+    STUB.roster = { { name = "Raider01", class = "WARRIOR" }, { name = "Puggo Stranger", class = "MAGE" }, { name = me, class = "HUNTER" },
+        { name = "Raider02", class = "PRIEST" } }
+
+    -- the master looter picks two things up: they're theirs in the log, and marked as not handed on
+    STUB.Fire("CHAT_MSG_LOOT", "Raider01 receives loot: " .. axe .. ".")
+    STUB.Fire("CHAT_MSG_LOOT", "Raider01 receives loot: " .. robe .. ".")
+    STUB.Fire("CHAT_MSG_LOOT", "Raider02 receives loot: " .. ring .. ".")
+    local byItem = {}
+    for _, e in ipairs(Loot:Entries()) do byItem[e.itemID] = e end
+    local eAxe, eRobe, eRing = byItem[17073], byItem[16815], byItem[19138]
+    check(eAxe and eAxe.player == R1 and eAxe.held == true and Loot:WithLooter(eAxe) and Loot:WithLooter(eRobe) and eRing.held == nil
+        and not Loot:WithLooter(eRing) and #Loot:Leftovers(s.id) == 2 and #Loot:Leftovers("another night") == 0 and #Loot:Leftovers() == 2,
+        "held: what the master looter picks up is marked as still with them, and nobody else's is")
+    ns.Editor:ShowTab("loot")
+    Loot.night, Loot.player = nil, nil
+    Loot:Refresh()
+    local shownTag = {}
+    for _, row in ipairs(Loot.rows) do
+        if row.entry then shownTag[row.entry.itemID] = { row.cells.tag:GetText(), row.cells.tag.__textColor[1] } end
+    end
+    check(shownTag[17073] and shownTag[17073][1] == "Held" and shownTag[17073][2] == 1 and shownTag[19138][1] == "MS" and shownTag[19138][2] == 0.4 and shownTag[19861][1] == "MS",
+        "held: the loot list shows Held where the tag would be")
+    -- another officer's copy of the drop, which doesn't know: still the looter's
+    local copy = { id = "zz-copy", t = eAxe.t + 1, rev = eAxe.rev + 50, player = R1, itemID = 17073, link = axe, quality = 4, tag = "ms", sessionId = s.id }
+    G.loot[copy.id] = copy
+    local best
+    for _, e in ipairs(Loot:Entries()) do if e.itemID == 17073 then best = e end end
+    check(best == copy and Loot:WithLooter(copy) and #Loot:Leftovers(s.id) == 2, "held: (another officer's copy of the same drop counts as held too)")
+    copy.t = eAxe.t + Loot.DEDUPE_SECONDS + 5
+    check(not Loot:WithLooter(copy), "held: (but not a different drop of the same item)")
+    G.loot[copy.id] = nil
+    -- handing it on, or settling it with a tag, clears the mark
+    Loot:Traded(R1, "Puggo Stranger", axe)
+    check(eAxe.player == "Puggo Stranger" and not Loot:WithLooter(eAxe) and #Loot:Leftovers(s.id) == 1, "held: an item traded on is no longer held")
+    -- the night ends with one left: the officer is told
+    STUB.printed = {}
+    Att:End(s)
+    check(printedContains("loot: 1 item is still down as Raider01's") and printedContains("Trade it on"), "held: ending the night says what the looter still has")
+    Loot:SetTag(eRobe, "os")
+    check(not Loot:WithLooter(eRobe) and #Loot:Leftovers() == 0, "held: an item an officer has tagged is settled")
+    STUB.printed = {}
+    check(Loot:Remind(s) == 0 and #STUB.printed == 0 and Loot:Remind(nil) == 0, "held: nothing left, nothing said")
+    eRobe.ed = nil
+    eRobe.deleted = true
+    check(not Loot:WithLooter(eRobe) and not Loot:WithLooter(nil), "held: (nor a deleted one)")
+    eRobe.deleted, eRobe.ed = nil, 5
+    -- other loot methods, and how the game says who the looter is
+    STUB.loot = { "group" }
+    local viaGroup = Loot.MasterLooter()
+    STUB.loot = { "master", 0 }
+    local viaSelf = Loot.MasterLooter()
+    STUB.loot = { "master", nil, 4 }
+    local viaRaid = Loot.MasterLooter()
+    local realMethod = GetLootMethod
+    GetLootMethod = nil
+    local none = Loot.MasterLooter()
+    C_PartyInfo = C_PartyInfo or {}
+    local realNew = C_PartyInfo.GetLootMethod
+    C_PartyInfo.GetLootMethod = function() return 2, nil, 2 end
+    local viaNew = Loot.MasterLooter()
+    C_PartyInfo.GetLootMethod = function() return 1, nil, 2 end
+    local viaNewGroup = Loot.MasterLooter()
+    C_PartyInfo.GetLootMethod = function() error("no") end
+    local broken = Loot.MasterLooter()
+    C_PartyInfo.GetLootMethod = realNew
+    GetLootMethod = realMethod
+    check(viaGroup == nil and viaSelf == me and viaRaid == "Raider02" and none == nil and viaNew == "Puggo Stranger" and viaNewGroup == nil and broken == nil,
+        "held: the master looter is read however the game tells it, and nobody when it doesn't")
+    STUB.loot = nil
+
+    -- the export for the website -----------------------------------------------------------------------
+    s.name = "Sky~reach\nSpire"
+    table.insert(s.bosses, { name = "High Sage: Viryx/2", success = true, t = s.start + 90 })
+    fresh()
+    local text = Export:Text()
+    local lines = {}
+    for line in (text .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+    local function has(prefix)
+        for _, l in ipairs(lines) do if l:sub(1, #prefix) == prefix then return l end end
+    end
+    check(lines[1] == Export.MARK .. table.concat({ ns.guildKey, ns.Now(), ns.VERSION, Export.DAYS }, "~") and lines[#lines] == "E~" .. (#lines - 1),
+        "export: starts with its marker and ends with how many lines it has")
+    check(has("N~" .. s.id .. "~" .. s.start .. "~" .. s.stop .. "~Sky reach Spire~High Sage  Viryx 2:1:90") ~= nil,
+        "export: a night with its times, name and bosses, with nothing in the text that would break the format")
+    check(has("A~" .. s.id .. "~Puggo Stranger~100~present") and has("A~" .. s.id .. "~" .. R1 .. "~100~present"), "export: who was there, with credit and status")
+    local lAxe = has("L~" .. eAxe.id .. "~")
+    check(lAxe == table.concat({ "L", eAxe.id, eAxe.t, "Puggo Stranger", 17073, "Earthshaker", 4, "", s.id, "ms", R1, 0 }, "~"),
+        "export: an item with who has it, who first did, its tag and night")
+    eRobe.ed = nil
+    text = Export:Text()
+    check(text:find("L~" .. eRobe.id .. "~" .. eRobe.t .. "~" .. R1 .. "~16815~Robes of Prophecy~4~~" .. s.id .. "~os~~1", 1, true),
+        "export: (and whether it's still with the looter)")
+    eRobe.ed = 5
+    check(has("P~Puggo Stranger~MAGE~0~100~100~100") and has("P~" .. R1 .. "~" .. tostring(G.players[R1].class) .. "~1~100~100~100"),
+        "export: each player once, with class, guild or not, and attendance")
+    local nP, nN = 0, 0
+    for _, l in ipairs(lines) do
+        if l:sub(1, 2) == "P~" then nP = nP + 1 end
+        if l:sub(1, 2) == "N~" then nN = nN + 1 end
+    end
+    check(nP == 4 and nN == 1, "export: (nobody twice)")
+    -- only the last while: older nights and items stay home
+    local oldStart, oldT = s.start, eRing.t
+    s.start = ns.Now() - Export.DAYS * 86400 - 10
+    eRing.t = ns.Now() - Export.DAYS * 86400 - 10
+    fresh()
+    local recent = Export:Text()
+    check(not recent:find("\nN~", 1, true) and not recent:find("~19138~", 1, true) and recent:find("~17073~", 1, true)
+        and Export:Text(Export.DAYS + 1):find("\nN~", 1, true), "export: covers the last " .. Export.DAYS .. " days unless asked for more")
+    s.start, eRing.t = oldStart, oldT
+    fresh()
+    -- the copy box, from either page's Export menu
+    local realCopy, copied = UI.CopyBox, nil
+    UI.CopyBox = function(title, body) copied = { title, body } end
+    Export:Copy()
+    UI.CopyBox = realCopy
+    check(copied and copied[1]:find("website", 1, true) and copied[2] == Export:Text(), "export: Copy for the website puts it in the copy box")
+    local function menuHas(btn)
+        local realMenu, seen = UI.ShowMenu, nil
+        UI.ShowMenu = function(_, entries) seen = entries end
+        STUB.Script(btn, "OnClick")
+        UI.ShowMenu = realMenu
+        for _, m in ipairs(seen or {}) do if m.text == "Copy for the website" then return m end end
+    end
+    ns.Editor:ShowTab("attendance")
+    local viaAtt, viaLoot = menuHas(Att.exportBtn), menuHas(Loot.exportBtn)
+    UI.CopyBox = function(title, body) copied = { title, body, (copied and copied[3] or 0) + 1 } end
+    copied = nil
+    if viaAtt then viaAtt.func() end
+    if viaLoot then viaLoot.func() end
+    UI.CopyBox = realCopy
+    check(viaAtt and viaLoot and copied and copied[3] == 2, "export: it's in the Export menu of Attendance and of Loot")
+    -- saved for a helper program at logout: an officer's computer only
+    ns.db.export = nil
+    Sync.AmOfficer = function() return false end
+    check(Export:Save() == nil and ns.db.export == nil, "export: only an officer's computer keeps a copy")
+    Sync.AmOfficer = function() return true end
+    local keptL, keptS = G.loot, G.sessions
+    G.loot, G.sessions = {}, {}
+    fresh()
+    check(Export:Save() == nil and ns.db.export == nil, "export: (and not before there's anything to say)")
+    G.loot, G.sessions = keptL, keptS
+    fresh()
+    STUB.Fire("PLAYER_LOGOUT")
+    local saved = ns.db.export
+    ns.db.guild = G
+    check(saved and saved.v == 1 and saved.guild == ns.guildKey and saved.t == ns.Now() and saved.text:sub(1, #Export.MARK) == Export.MARK
+        and saved.text:find("~17073~", 1, true), "export: logging out saves it in the saved file")
+    ns.db.export = nil
+
+    -- rosters from the website --------------------------------------------------------------------------
+    G.rosters, G.selected = {}, nil
+    STUB.printed = {}
+    local n = Roster:Import("!pogroster:1!Sat Run~10~Raider01,Raider02, Newbie Pug:mage ;Raider03,Raider03,Other Pug~Raider04\n"
+        .. "!pogroster:2!Future~10~Raider01~\n!pogroster:1!Second~40~Raider02~")
+    local sat, second
+    for _, r in pairs(G.rosters) do
+        if r.name == "Sat Run" then sat = r elseif r.name == "Second" then second = r end
+    end
+    check(n == 2 and ns.Count(G.rosters) == 2 and sat and second, "import: one roster per line, a line in a format we don't know left out")
+    check(sat and sat.size == 10 and sat.groups[1][1] == R1 and sat.groups[1][2] == R2 and sat.groups[1][3] == "Newbie Pug" and sat.groups[1][4] == nil
+        and sat.groups[2][1] == R3 and sat.groups[2][2] == "Other Pug" and sat.groups[2][3] == nil and #sat.bench == 1 and sat.bench[1] == R4
+        and sat.rev and sat.id, "import: groups and bench as the website had them, guild members by name, nobody twice")
+    check(G.players["Newbie Pug"] and G.players["Newbie Pug"].manual and G.players["Newbie Pug"].class == "MAGE"
+        and G.players["Other Pug"].manual and G.players["Other Pug"].class == nil and not G.players[R1].manual,
+        "import: someone from outside the guild is added by hand, with a class when the website gives one")
+    check(second and second.size == 40 and second.groups[1][1] == R2 and G.selected == second.id and Roster:Current() == second,
+        "import: the last one imported is the one shown")
+    check(printedContains("roster: 'Sat Run' imported, 6 players, 2 from outside the guild") and printedContains("roster: 'Second' imported, 1 player")
+        and not printedContains("'Second' imported, 1 player,") and not printedContains("1 players"), "import: says what came in")
+    -- the same run again, changed: the roster is replaced, not doubled
+    local satId = sat.id
+    n = Roster:Import("  !pogroster:1!Sat Run~10~Raider02;Raider01~  ")
+    check(n == 1 and ns.Count(G.rosters) == 2 and sat.id == satId and sat.groups[1][1] == R2 and sat.groups[1][2] == nil and sat.groups[2][1] == R1
+        and #sat.bench == 0 and G.selected == satId, "import: importing a run again replaces the roster of that name")
+    -- more than fits: a sixth in a group and a third group of a 10 man
+    n = Roster:Import("!pogroster:1!Big~10~A One,B Two,C Three,D Four,E Five,F Six;;Raider01~")
+    local big
+    for _, r in pairs(G.rosters) do if r.name == "Big" then big = r end end
+    check(n == 1 and big and big.size == 20 and #big.groups[1] == 5 and big.bench[1] == "F Six" and #big.groups[2] == 0 and big.groups[3][1] == R1,
+        "import: a sixth in a group goes to the bench, and the raid is as big as its groups need")
+    n = Roster:Import("!pogroster:1!Odd~13~Raider01~")
+    local odd
+    for _, r in pairs(G.rosters) do if r.name == "Odd" then odd = r end end
+    check(n == 1 and odd and odd.size == 10, "import: a size that isn't 10, 20 or 40 becomes the one that fits")
+    -- not a roster
+    local before = ns.Count(G.rosters)
+    STUB.printed = {}
+    check(Roster:Import("hello there") == 0 and Roster:Import("!pogroster:1!~10~Raider01~") == 0 and Roster:Import("!pogroster:1!Empty~10~ , ;~") == 0
+        and Roster:Import("!pogroster:1!NoGroups~10") == 0 and Roster:Import(nil) == 0 and ns.Count(G.rosters) == before
+        and printedContains("that isn't a roster from the website"), "import: anything else is turned away, with a word on why")
+    -- from the Rosters menu: a box to paste into
+    ns.Editor:ShowTab("roster")
+    local entry
+    for _, m in ipairs(Roster:RosterEntries()) do if m.text == "Import from the website" then entry = m end end
+    check(entry ~= nil and Roster.rosterBtn ~= nil, "import: it's in the Rosters menu")
+    if entry then entry.func() end
+    STUB.Advance(0)
+    local prompt = UI.promptFrame
+    check(prompt and prompt:IsShown() and prompt.label:GetText():find("Paste the roster", 1, true), "import: the menu opens a box to paste into")
+    prompt.box:SetText("!pogroster:1!Pasted~20~Raider01,Raider02~Raider03")
+    STUB.Script(prompt.box, "OnEnterPressed")
+    local pasted
+    for _, r in pairs(G.rosters) do if r.name == "Pasted" then pasted = r end end
+    check(pasted and pasted.size == 20 and pasted.groups[1][2] == R2 and pasted.bench[1] == R3 and Roster.nameBox:GetText() == "Pasted",
+        "import: pasting and Enter makes the roster and shows it")
+
+    for _, name in ipairs({ "Newbie Pug", "Other Pug", "A One", "B Two", "C Three", "D Four", "E Five", "F Six", "Puggo Stranger" }) do G.players[name] = nil end
+    Att.keyCache = nil
+    local store = Sync:Store("loot")
+    if store then for id in pairs(G.loot) do store[id] = nil end end
+    local nights = Sync:Store("nights")
+    if nights then for id in pairs(G.sessions) do nights[id] = nil end end
+    G.loot, G.sessions, G.activeSession, G.rosters, G.selected = keepLoot, keepSessions, keepActive, keepRosters, keepSelected
+    G.lootMinQuality = keepMin
+    STUB.roster, STUB.instance, STUB.isLeader = keepRaid, keepInstance, keepLeader
+    Sync.AmOfficer = realAm
+    Sync.index = nil
+    fresh()
+    ns.Editor:ShowTab("home")
+end)()
+
 return results

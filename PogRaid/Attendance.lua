@@ -200,6 +200,7 @@ function Att:End(s)
     ns.Print(("attendance: '%s' saved, %d snapshot%s"):format(s.name, s.snaps, s.snaps == 1 and "" or "s"))
     self:Share(s)
     self:Changed()
+    if ns.Loot and ns.Loot.Remind then ns.Loot:Remind(s) end
 end
 
 function Att:Snapshot(s)
@@ -908,6 +909,7 @@ function Att:Build(page)
     self.exportBtn = UI.Button(page, "Export", 92, BAR_H, function(b)
         UI.ShowMenu(b, {
             { text = "Export", header = true },
+            { text = "Copy for the website", func = function() if ns.Export then ns.Export:Copy() end end },
             { text = "Copy for Discord", func = function() UI.CopyBox("Attendance for Discord", self:DiscordText()) end },
             { text = "Copy as CSV", func = function() UI.CopyBox("Attendance (CSV, paste into a spreadsheet)", self:CSV()) end },
         })

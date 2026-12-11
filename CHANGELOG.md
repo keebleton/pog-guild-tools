@@ -1,4 +1,13 @@
-# Pog Guild Tools 0.21.0
+# Pog Guild Tools 0.21.1
+
+- **Loot: trades count.** With plain master loot, the looter picks everything up and trades each item to whoever won it, and the log used to leave it all under the looter's name. Now when the looter trades an item away, the log moves it to the player who got it, and says so in chat. The looter needs the addon and an officer rank. Handing it back, or on to someone else, is followed too.
+
+- **Loot: items still with the looter stand out.** Anything the master looter picked up and hasn't handed on shows "Held" in the loot list, and ending the night tells you how many are left. Trading it, giving it to someone or setting its tag settles it.
+- **Loot: pugs count.** An item given to someone in the raid from outside the guild is now logged too.
+- **Roster: import from the website.** Rosters > "Import from the website", paste the line the officers' site gives you, Enter. Guild members are matched by name and anyone else is added by hand. Importing the same run again updates it.
+- **Export for the website.** Attendance and Loot both have Export > "Copy for the website": nights, who was there with their credit, and the loot log, ready to paste into the officers' site.
+
+New in 0.21.0:
 
 - **Kill on sight:** someone who only shares a first name with a marked player is no longer called out, and killing them no longer counts. A kill now needs the whole name to fit (or a mark that is a first name alone).
 - **New: Loot council (Raid > Council, officers only).** A list of your raiders with the most overdue first: each one's last main spec item and its date, how many raids they have attended since, their attendance, and their recent loot. Shift-click a dropped item and the list re-sorts around it: whoever has it on their wishlist comes first, and you can see what each raider wears in that slot. Pick a raider and click Give to write it in the loot log with its tag. Raiders don't need the addon for any of this.

@@ -271,6 +271,131 @@ function Roster:New(copyFrom)
     return r
 end
 
+------------------------------------------------------------------------
+-- Import from the officers' website (0.21.1). The site builds rosters from
+-- the Raid-Helper signups and gives one line per run:
+--   !pogroster:1!<name>~<size>~<group 1, comma separated>;<group 2>;...~<bench>
+-- A name may end ":CLASS" (for someone from outside the guild). Guild
+-- members are matched by name (a first name alone is enough); anyone else is
+-- added by hand, like "Add player". A roster of the same name is replaced,
+-- so importing a changed run again updates it. Several lines at once make
+-- several rosters.
+------------------------------------------------------------------------
+Roster.IMPORT_MARK = "!pogroster:1!"
+
+local function split(s, sep)
+    local out = {}
+    for part in (s .. sep):gmatch("(.-)" .. sep) do out[#out + 1] = part end
+    return out
+end
+
+-- One line's worth (without the marker) -> the roster, or nil.
+function Roster:ImportOne(body)
+    local parts = split(body, "~")
+    local name = ns.Codec.CleanText(parts[1] or "", ns.Codec.MAX_NAME)
+    if name == "" or not parts[3] then return nil end
+    local seen, outside = {}, 0
+    local function who(raw)
+        local n, class = raw:match("^%s*(.-)%s*$"), nil
+        local a, b = n:match("^(.-):(%a+)$")
+        if a then n, class = a:match("^(.-)%s*$"), b:upper() end
+        if n == "" then return nil end
+        if class and not (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]) then class = nil end
+        local k = ns.Attendance:Key(n)
+        local p = G().players[k]
+        if not (p and p.inGuild) then
+            k = self:AddManual(p and k or n, class)
+            if not k then return nil end
+            outside = outside + 1
+        end
+        if seen[k] then return nil end
+        seen[k] = true
+        return k
+    end
+    local groups, bench = {}, {}
+    for g, text in ipairs(split(parts[3], ";")) do
+        for _, raw in ipairs(split(text, ",")) do
+            local k = who(raw)
+            if k then
+                groups[g] = groups[g] or {}
+                -- a sixth in a group, or a ninth group, has nowhere to sit
+                if g <= 8 and #groups[g] < 5 then groups[g][#groups[g] + 1] = k else bench[#bench + 1] = k end
+            end
+        end
+    end
+    for _, raw in ipairs(split(parts[4] or "", ",")) do
+        local k = who(raw)
+        if k then bench[#bench + 1] = k end
+    end
+    if not next(seen) then return nil end
+    -- the size the site says, or the smallest raid the groups fit in
+    local size = tonumber(parts[2])
+    local need = 0
+    for g = 1, 8 do if groups[g] and #groups[g] > 0 then need = g * 5 end end
+    local fits
+    for _, sz in ipairs(SIZES) do
+        if sz == size then fits = sz end
+    end
+    if not fits or fits < need then
+        fits = nil
+        for _, sz in ipairs(SIZES) do
+            if not fits and sz >= need then fits = sz end
+        end
+    end
+    local r
+    for _, o in ipairs(self:List()) do
+        if o.name == name then r = o break end
+    end
+    if not r then
+        r = newRoster(name, fits)
+        G().rosters[r.id] = r
+    end
+    r.size = fits
+    for g = 1, 8 do
+        r.groups[g] = {}
+        for s, k in ipairs(groups[g] or {}) do r.groups[g][s] = k end
+    end
+    r.bench = bench
+    ns.Touch(r)
+    return r, ns.Count(seen), outside
+end
+
+-- Everything pasted: returns how many rosters came of it.
+function Roster:Import(text)
+    text = tostring(text or "")
+    local MARK = Roster.IMPORT_MARK
+    local made, last = 0, nil
+    local pos = text:find(MARK, 1, true)
+    while pos do
+        local from = pos + #MARK
+        local nextAny = text:find("!pogroster:", from, true)
+        local body = text:sub(from, (nextAny or #text + 1) - 1):gsub("%c", "")
+        local r, n, outside = self:ImportOne(body)
+        if r then
+            made, last = made + 1, r
+            ns.Print(("roster: '%s' imported, %d player%s%s"):format(r.name, n, n == 1 and "" or "s",
+                outside > 0 and (", %d from outside the guild"):format(outside) or ""))
+        end
+        pos = nextAny and text:find(MARK, nextAny, true)
+    end
+    if not last then
+        ns.Print("roster: that isn't a roster from the website. Copy the whole line, starting with " .. MARK)
+        return 0
+    end
+    G().selected = last.id
+    self:Changed()
+    return made
+end
+
+function Roster:PromptImport(anchor)
+    UI.Prompt(anchor or self.page, 0, -BAR_H, "Paste the roster from the website, then Enter", "", function(text)
+        self:Import(text)
+    end)
+    -- a 40 player roster is a long line
+    local p = UI.promptFrame
+    if p and p.box and p.box.SetMaxLetters then p.box:SetMaxLetters(0) end
+end
+
 function Roster:Delete()
     local r = self:Current()
     if not r then return end
@@ -749,6 +874,7 @@ function Roster:Build(page)
 
     -- Row 1, right: roster picker, name, size
     local pick = UI.Button(page, "Rosters", 110, BAR_H, function(b) UI.ShowMenu(b, self:RosterEntries()) end)
+    self.rosterBtn = pick
     UI.DropArrow(pick)
     pick:SetPoint("TOPLEFT", RX, -ROW1_Y)
     local nameBox = UI.EditBox(page, 250, BAR_H)
@@ -1064,6 +1190,7 @@ function Roster:RosterEntries()
             func = function() self:Select(r.id) end }
     end
     e[#e + 1] = { text = "New roster", color = { 0.6, 0.85, 0.6 }, func = function() self:New() end }
+    e[#e + 1] = { text = "Import from the website", func = function() C_Timer.After(0, function() self:PromptImport(self.rosterBtn) end) end }
     if cur then
         e[#e + 1] = { text = "Duplicate this roster", func = function() self:New(cur) end }
     end

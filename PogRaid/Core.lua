@@ -1,7 +1,7 @@
 -- PogRaid core: saved data, event dispatch, slash commands, API probe.
 local ADDON, ns = ...
 
-ns.VERSION = "0.21.0"
+ns.VERSION = "0.21.1"
 
 -- Running from the project folder, not a packaged release (the packager and
 -- tools/package.py delete this block). A dev build tells other addons it is
@@ -386,6 +386,8 @@ local function mergeSplitGuilds(db)
     end
 end
 ns.On("PLAYER_LOGOUT", function()
+    -- the website's copy of attendance and loot, while the guild's data is still in reach
+    if ns.Export then pcall(ns.Export.Save, ns.Export) end
     if ns.db then ns.db.guild = nil end
 end)
 

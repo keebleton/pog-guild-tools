@@ -493,6 +493,25 @@ one drop (same first owner and item within `DEDUPE_SECONDS`, deleted ones includ
 the copy with the newest `rev` counts, so an edit or a delete by any officer wins and all computers agree; never
 write "merge" records for this. `Loot:NightOf(e)` maps an entry to the night the attendance list shows (the other
 officer's recording of the same raid is hidden). Pugs outside the guild are still only logged by "Add loot".
+Loot trades (0.21.1, `Loot:Traded(from, to, link)`): the guild runs plain master loot, the looter picks everything
+up and trades it to the roll winners, and the loot line only names the looter (first raid, 2026-12-09/10: every
+item sat under Liv / Contra). The trade window is snapshotted each time a side accepts (`TRADE_ACCEPT_UPDATE`, `Loot:TradeSnapshot`, `UnitName("NPC")`,
+slots 1 to 6) and on `ERR_TRADE_COMPLETE` (`UI_INFO_MESSAGE`) each item that changed hands and is in the log under
+the giver within `TRADE_WINDOW` (6 h) is `Reassign`ed (or, if the council already wrote it for the receiver, the
+looter's line is deleted). Only the two in a trade see it, so the looter (or the receiver) must be an officer with
+the addon. The trade events and UnitName("NPC") surname are NOT yet confirmed on Forever.
+Held loot (0.21.1): `Loot:Record` marks an entry `held` (local, not synced: the `loot` record's fields are fixed and
+the one-letter codes are used up) when the receiver is the master looter (`Loot.MasterLooter()`: `GetLootMethod` or
+`C_PartyInfo.GetLootMethod`, NOT confirmed on Forever; no flag if neither answers). `Loot:WithLooter(e)`: held (on
+any copy of the drop) and no `ed` yet; the Loot table shows "Held" for the tag, `Loot:Remind(s)` prints at
+`Att:End`. Pugs: `Loot:Record` now also takes anyone in our raid (`Loot.InRaid`), not just guild members.
+Officers' website (the "roster tool" session owns it: `C:\Users\jawbb\pog-roster-site`, Cloudflare Worker). Two
+text interfaces, both versioned, agreed with that session: site to addon `!pogroster:1!name~size~g1;g2~bench`
+(`Roster:Import`, Rosters menu > "Import from the website"; optional `Name:CLASS`; same name replaces), addon to site
+`!pogdata:1!` (`Export.lua`, format in its header: N nights, A attendance, L loot, P players, E line count;
+`Export:Text(days)`, last 90 days; Export menus of Attendance and Loot; also saved to `PogRaidDB.export` at logout on
+an officer's PC for a helper/uploader that is NOT built). Change either format only with a new version number and
+tell that session.
 Loot council (0.21.0, `Council.lua`, `ns.Council`, tab key "council", `/pog council`; officers only: others see one
 line saying so). `Council:Rows()`: one row per raider (`Scope()`: the raid while in one, else everyone with a night
 or an item; "Show" button), most due first = the most raids attended since their last main spec item (`since`; all
