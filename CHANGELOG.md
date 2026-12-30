@@ -1,4 +1,8 @@
-# Pog Guild Tools 0.21.1
+# Pog Guild Tools 0.21.2
+
+- **Much lighter on memory.** Opening the Attendance page, hovering a player on the Roster page and saving the website export each threw away about 100 MB of working data, which showed up as the addon using around 100 MB and could freeze the game for a moment. They now use a few MB.
+
+New in 0.21.1:
 
 - **Loot: trades count.** With plain master loot, the looter picks everything up and trades each item to whoever won it, and the log used to leave it all under the looter's name. Now when the looter trades an item away, the log moves it to the player who got it, and says so in chat. The looter needs the addon and an officer rank. Handing it back, or on to someone else, is followed too.
 

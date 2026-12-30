@@ -340,6 +340,11 @@ end
 -- Stores a record if it is valid and newer than ours. Returns true if kept.
 -- `quiet` leaves the change callback to the caller (a page of records
 -- refreshes the screen once, not once per record).
+-- Goes up whenever a shared record is stored or cleared out (or the guild changes): anything worked out from
+-- the records can be kept until this moves on (0.21.2: who owns which alt was worked out afresh for every
+-- player on every night, about 110 MB of throwaway tables each time the Attendance page drew).
+Sync.gen = 0
+
 function Sync:Apply(def, rec, quiet)
     local store = self:Store(def.name)
     if not store then return false end
@@ -356,6 +361,7 @@ function Sync:Apply(def, rec, quiet)
     end
     store[rec.id] = rec
     self.index = nil
+    self.gen = self.gen + 1
     if def.onChange and (not quiet or def.perRecord) then def.onChange(rec) end
     return true
 end
@@ -413,6 +419,7 @@ function Sync:Pruned()
         if store and def.prune then def.prune(store) end
     end
     self.index = nil
+    self.gen = self.gen + 1
 end
 
 -- Past its time (an old listing or night, deleted or not): it waits for the
@@ -884,7 +891,10 @@ function Sync:Missed()
     C_Timer.After(5 + math.random() * 10, function() self:SendSummary() end)
 end
 
-ns.OnGuildChanged(function() Sync.index = nil end)
+ns.OnGuildChanged(function()
+    Sync.index = nil
+    Sync.gen = Sync.gen + 1
+end)
 
 ns.On("PLAYER_ENTERING_WORLD", function(initial, reload)
     if not initial and not reload then Sync:Missed() end

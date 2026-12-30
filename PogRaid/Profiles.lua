@@ -274,12 +274,15 @@ local function lists(rec, name)
     return rec ~= nil and rec.chars ~= nil and ("," .. rec.chars .. ","):find("," .. name .. ",", 1, true) ~= nil
 end
 
--- name -> characters whose records list it (built once per page refresh).
+-- name -> characters whose records list it. Kept until a shared record changes (Sync.gen): reading every
+-- profile in the guild for each name asked about made the Attendance page, a roster tooltip and the website
+-- export throw away about 110 MB a time (Jake, 0.21.1: "the addon is using ~100mb of memory").
 function Profiles:Claims()
-    local memo = self.memo
-    if memo and memo.__claims then return memo.__claims end
+    local store = Sync:Store("profile") or {}
+    local kept = self.claims
+    if kept and kept.store == store and kept.gen == Sync.gen then return kept.map end
     local claims = {}
-    for id, rec in pairs(Sync:Store("profile") or {}) do
+    for id, rec in pairs(store) do
         if not rec.deleted and rec.chars then
             for c in rec.chars:gmatch("[^,]+") do
                 if c ~= id then
@@ -289,7 +292,7 @@ function Profiles:Claims()
             end
         end
     end
-    if memo then memo.__claims = claims end
+    self.claims = { store = store, gen = Sync.gen, map = claims }
     return claims
 end
 

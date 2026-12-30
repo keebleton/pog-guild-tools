@@ -3378,8 +3378,10 @@ do
         -- (how often the whole guild's profiles are read through to see who owns which alt)
         local realClaims, built = P.Claims, 0
         P.Claims = function(self, ...)
-            if not (self.memo and self.memo.__claims) then built = built + 1 end
-            return realClaims(self, ...)
+            local kept = self.claims
+            local map = realClaims(self, ...)
+            if self.claims ~= kept then built = built + 1 end
+            return map
         end
         STUB.Script(P.list, "OnMouseWheel", -1)
         local wheel = built
@@ -3392,7 +3394,7 @@ do
         P:RefreshBanner()
         local cards = built
         P.Claims = realClaims
-        check(P.memo == nil and wheel == 1 and whole == 1 and cards <= 3, "list: a notch of the wheel reads the guild's profiles through once, not once a name ("
+        check(P.memo == nil and wheel <= 1 and whole <= 1 and cards <= 1, "list: a notch of the wheel reads the guild's profiles through once, not once a name ("
             .. wheel .. ", whole page " .. whole .. ", three cards " .. cards .. ")")
         -- and a redraw that goes wrong doesn't leave its memo behind
         local realMembers = P.Members
@@ -12642,6 +12644,72 @@ end)()
     Sync.index = nil
     fresh()
     ns.Editor:ShowTab("home")
+end)()
+
+-- who owns which alt is worked out once and kept until a shared record changes (Jake, 0.21.1: "the addon is
+-- using ~100mb of memory": the Attendance page and the website export read every profile for every name)
+;(function()
+    local P, Sync, Att = ns.Profiles, ns.Sync, ns.Attendance
+    local G = ns.db.guild
+    local now = ns.Now()
+    local A, B, C = "Claima-Realm", "Claimb-Realm", "Claimc-Realm"
+    local function put(id, chars, rev, deleted)
+        return Sync:Apply(Sync.collections.profile, { id = id, author = id, by = id, rev = rev, t = now, chars = chars, ed = 77, deleted = deleted })
+    end
+    local realClaims, built = P.Claims, 0
+    P.Claims = function(self, ...)
+        local kept = self.claims
+        local map = realClaims(self, ...)
+        if self.claims ~= kept then built = built + 1 end
+        return map
+    end
+    P.claims = nil
+    check(put(A, A .. "," .. B, now) and put(B, A .. "," .. B, now), "claims: two characters that list each other")
+    built = 0
+    local first = P:Claims()
+    check(built == 1 and first[B] and first[B][1] == A and first[A][1] == B, "claims: read through once")
+    for _ = 1, 50 do P:Linked(A) P:Linked(B) P:Linked(C) end
+    check(built == 1 and P:Claims() == first, "claims: asking again reads nothing through (" .. built .. ")")
+    check(#P:Linked(A) == 2 and P:Linked(A)[2] == B and #P:Linked(C) == 1, "claims: who is linked still comes out right")
+    -- a new record: worked out again, once, and the answer moves on
+    local gen = Sync.gen
+    check(put(C, A .. "," .. C, now) and put(A, A .. "," .. B .. "," .. C, now + 1) and Sync.gen == gen + 2, "claims: a stored record moves the count on")
+    built = 0
+    check(#P:Linked(A) == 3 and #P:Linked(C) == 2 and built == 1 and P:Claims() ~= first, "claims: a new record is seen straight away (" .. built .. ")")
+    -- one that isn't stored (an older copy) changes nothing
+    gen = Sync.gen
+    check(not put(C, C, now - 5) and Sync.gen == gen, "claims: a record turned down leaves the count alone")
+    -- withdrawn: gone from the answer
+    check(put(C, A .. "," .. C, now + 2, true), "claims: a record withdrawn")
+    built = 0
+    check(#P:Linked(A) == 2 and P:Claims()[A][2] == nil and built == 1, "claims: a withdrawn record stops counting")
+    -- clearing out old records, and another guild, start afresh too
+    gen = Sync.gen
+    Sync:Pruned()
+    check(Sync.gen == gen + 1, "claims: a clear-out moves the count on")
+    local kept = P:Claims()
+    local realStore = Sync.Store
+    local other = {}
+    Sync.Store = function(self, name) if name == "profile" then return other end return realStore(self, name) end
+    check(next(P:Claims()) == nil and P:Claims() ~= kept, "claims: another guild's records aren't answered from ours")
+    Sync.Store = realStore
+    check(P:Claims()[B] ~= nil, "claims: and ours are back")
+    -- a night's credit for a whole raid reads the profiles through once
+    local s = { id = "claimnight", name = "Claims", start = now - 7200, stop = now - 3600, lastSnap = now - 3600, lastSeen = now - 3600, snaps = 10,
+        present = {}, firstAt = {}, lastAt = {}, benchSnaps = {}, bosses = {}, overrides = {} }
+    for i = 1, 30 do
+        local n = ("Raider%02d-Realm"):format(i)
+        s.present[n], s.firstAt[n], s.lastAt[n] = 10, s.start, s.stop
+    end
+    P.claims = nil
+    built = 0
+    for n in pairs(s.present) do Att:Credit(s, n) Att:Status(s, n) end
+    check(built <= 1, "claims: credit for thirty players reads the profiles through once (" .. built .. ")")
+    P.Claims = realClaims
+    local store = Sync:Store("profile")
+    store[A], store[B], store[C] = nil, nil, nil
+    P.claims = nil
+    Sync.index = nil
 end)()
 
 return results
